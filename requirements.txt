@@ -1,0 +1,6 @@
+feedparser>=6.0.10
+langgraph>=0.2.0
+langchain-core>=0.3.0
+langdetect>=1.0.9
+requests>=2.31.0
+matplotlib>=3.8.0

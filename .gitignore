@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+*.png
+.env
+venv/
+.venv/
+env_sentiment/
+downloads/
+errores.txt
+*.ruff_cache
+.pytest_cache/

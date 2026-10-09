@@ -1,0 +1,159 @@
+import hashlib
+import json
+import logging
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+DB_PATH = Path(__file__).parent / "news_cache.db"
+
+
+class NewsCache:
+    """SQLite-backed cache for deduplication of analyzed news articles."""
+
+    def __init__(self, db_path: str | Path | None = None):
+        self._db_path = str(db_path or DB_PATH)
+        self._conn: sqlite3.Connection | None = None
+        self._ensure_table()
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._conn is None:
+            self._conn = sqlite3.connect(self._db_path)
+            self._conn.execute("PRAGMA journal_mode=WAL")
+        return self._conn
+
+    def _ensure_table(self) -> None:
+        conn = self._connect()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS analyzed_news (
+                article_hash TEXT PRIMARY KEY,
+                title        TEXT,
+                source       TEXT,
+                timestamp    TEXT NOT NULL,
+                sentiment    TEXT NOT NULL,
+                sentiment_value INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS run_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_timestamp             TEXT NOT NULL,
+                aggregate_signal          TEXT NOT NULL,
+                aggregate_score           REAL NOT NULL,
+                raw_articles              INTEGER NOT NULL,
+                analyzed_articles         INTEGER NOT NULL,
+                discarded_count           INTEGER NOT NULL,
+                duplicate_count           INTEGER NOT NULL,
+                expired_count             INTEGER NOT NULL,
+                language_discarded_count  INTEGER NOT NULL,
+                sentiment_breakdown       TEXT NOT NULL,
+                top_drivers               TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+
+    @staticmethod
+    def compute_hash(title: str, url: str) -> str:
+        raw = f"{title.strip().lower()}|{url.strip().lower()}"
+        return hashlib.sha256(raw.encode()).hexdigest()
+
+    def is_duplicate(self, article_hash: str) -> bool:
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT 1 FROM analyzed_news WHERE article_hash = ?", (article_hash,)
+        ).fetchone()
+        return row is not None
+
+    def store(
+        self,
+        article_hash: str,
+        title: str,
+        source: str,
+        sentiment: str,
+        sentiment_value: int,
+    ) -> None:
+        conn = self._connect()
+        conn.execute(
+            """INSERT OR REPLACE INTO analyzed_news
+               (article_hash, title, source, timestamp, sentiment, sentiment_value)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                article_hash,
+                title,
+                source,
+                datetime.now(timezone.utc).isoformat(),
+                sentiment,
+                sentiment_value,
+            ),
+        )
+        conn.commit()
+        logger.debug("cache stored hash=%s sentiment=%s", article_hash[:12], sentiment)
+
+    def record_run(
+        self,
+        run_timestamp: str,
+        aggregate_signal: str,
+        aggregate_score: float,
+        raw_articles: int,
+        analyzed_articles: int,
+        discarded_count: int,
+        duplicate_count: int,
+        expired_count: int,
+        language_discarded_count: int,
+        sentiment_breakdown: dict,
+        top_drivers: list,
+    ) -> None:
+        conn = self._connect()
+        conn.execute(
+            """INSERT INTO run_history
+               (run_timestamp, aggregate_signal, aggregate_score, raw_articles,
+                analyzed_articles, discarded_count, duplicate_count, expired_count,
+                language_discarded_count, sentiment_breakdown, top_drivers)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                run_timestamp,
+                aggregate_signal,
+                aggregate_score,
+                raw_articles,
+                analyzed_articles,
+                discarded_count,
+                duplicate_count,
+                expired_count,
+                language_discarded_count,
+                json.dumps(sentiment_breakdown, ensure_ascii=False),
+                json.dumps(top_drivers, ensure_ascii=False),
+            ),
+        )
+        conn.commit()
+        logger.debug("run_history recorded timestamp=%s signal=%s", run_timestamp, aggregate_signal)
+
+    def get(self, article_hash: str) -> dict | None:
+        conn = self._connect()
+        row = conn.execute(
+            "SELECT article_hash, title, source, timestamp, sentiment, sentiment_value "
+            "FROM analyzed_news WHERE article_hash = ?",
+            (article_hash,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "article_hash": row[0],
+            "title": row[1],
+            "source": row[2],
+            "timestamp": row[3],
+            "sentiment": row[4],
+            "sentiment_value": row[5],
+        }
+
+    def clear(self) -> int:
+        conn = self._connect()
+        cursor = conn.execute("DELETE FROM analyzed_news")
+        conn.commit()
+        return cursor.rowcount
+
+    def close(self) -> None:
+        if self._conn:
+            self._conn.close()
+            self._conn = None

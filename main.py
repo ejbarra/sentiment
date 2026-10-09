@@ -1,0 +1,103 @@
+import json
+import logging
+import sys
+from collections import Counter
+
+from graph import build_graph
+from news_cache import NewsCache
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%H:%M:%S",
+    stream=sys.stdout,
+)
+logger = logging.getLogger("main")
+
+
+def print_report(state: dict) -> None:
+    sep = "-" * 60
+    print(f"\n{sep}")
+    print("OIL SENTIMENT REPORT  (Tev1:4b)")
+    print(sep)
+    print(f"Timestamp         : {state.get('run_timestamp', '')}")
+    print(f"Raw articles      : {len(state.get('raw_articles', []))}")
+    print(f"Discarded         : {state.get('discarded_count', 0)}")
+    print(f"Expired (>24h)    : {state.get('expired_count', 0)}")
+    print(f"Lang discarded    : {state.get('language_discarded_count', 0)}")
+    print(f"Duplicates        : {state.get('duplicate_count', 0)}")
+
+    scored = state.get("scored_articles", [])
+    no_new_data = not scored and state.get("duplicate_count", 0) > 0
+
+    print(f"Analyzed          : {len(scored)}")
+    if no_new_data:
+        print("Signal            : NO NEW DATA (all candidate articles were already analyzed in a previous run)")
+    else:
+        print(f"Signal            : {state.get('aggregate_signal', '').upper()}")
+    print(f"Score             : {state.get('aggregate_score', 0.0):+.4f}  (-2 bearish / +2 bullish)")
+
+    if scored:
+        lang_counts = Counter(a.get("idioma_detectado", "?") for a in scored)
+        feed_counts = Counter(a.get("source", "?") for a in scored)
+        sent_counts = Counter(a.get("sentiment", "?") for a in scored)
+
+        print(f"\nLanguages: {dict(lang_counts)}")
+        print(f"Sentiments: {dict(sent_counts)}")
+        print(f"\nFeeds with articles:")
+        for feed, cnt in feed_counts.most_common():
+            print(f"  {feed}: {cnt}")
+
+    drivers = state.get("top_drivers", [])
+    if drivers:
+        print(f"\nTop drivers ({len(drivers)}):")
+        for d in drivers:
+            print(f"  {d}")
+
+    if scored:
+        print(f"\nAll scored articles ({len(scored)}):")
+        for a in scored:
+            lang = a.get("idioma_detectado", "?")
+            print(
+                f"  [{lang:2s}] [{a['sentiment'].upper():16s}] {a['sentiment_score']:+.2f}"
+                f" [{a['impact_level'].upper():6s}] {a['title'][:60]}"
+            )
+    print(sep)
+
+
+def main() -> None:
+    logger.info("building graph")
+    graph = build_graph()
+
+    logger.info("running pipeline")
+    final_state = graph.invoke({})
+
+    print_report(final_state)
+
+    scored = final_state.get("scored_articles", [])
+    sentiment_breakdown = dict(Counter(a.get("sentiment", "?") for a in scored))
+
+    cache = NewsCache()
+    cache.record_run(
+        run_timestamp=final_state.get("run_timestamp", ""),
+        aggregate_signal=final_state.get("aggregate_signal", ""),
+        aggregate_score=final_state.get("aggregate_score", 0.0),
+        raw_articles=len(final_state.get("raw_articles", [])),
+        analyzed_articles=len(scored),
+        discarded_count=final_state.get("discarded_count", 0),
+        duplicate_count=final_state.get("duplicate_count", 0),
+        expired_count=final_state.get("expired_count", 0),
+        language_discarded_count=final_state.get("language_discarded_count", 0),
+        sentiment_breakdown=sentiment_breakdown,
+        top_drivers=final_state.get("top_drivers", []),
+    )
+    cache.close()
+    logger.info("run recorded in run_history")
+
+    with open("output.json", "w", encoding="utf-8") as f:
+        json.dump(final_state, f, ensure_ascii=False, indent=2, default=str)
+    logger.info("output written to output.json")
+
+
+if __name__ == "__main__":
+    main()
