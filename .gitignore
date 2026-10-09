@@ -10,3 +10,6 @@ downloads/
 errores.txt
 *.ruff_cache
 .pytest_cache/
+data/raw/
+models/
+*.log/
