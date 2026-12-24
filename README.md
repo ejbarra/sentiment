@@ -70,6 +70,13 @@ Edit `feeds.py` to add/remove RSS sources.
 | < -1.5 | BEARISH |
 | no articles scored | NO DATA |
 
+## Expected move
+
+The report also shows the OVX index (the oil volatility the options market expects) and how
+much USO, a fund that tracks WTI, moved within the day after the 40 closes with the most
+similar OVX in the last two years. It says how much oil may move, not in which direction.
+If the market data cannot be fetched, the report says so and continues.
+
 ## Switching models
 
 Change `OLLAMA_MODEL` in `config.py`, or for a single run:

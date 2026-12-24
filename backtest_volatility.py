@@ -19,6 +19,7 @@ import requests
 
 from backtest import DATA, DECISION_HOUR_UTC, daily_score, load_labels, load_prices, pct, price_at
 from config import SENTIMENT_VALUE_MAP
+from market import load_daily
 from nodes.fetcher import _published_iso
 
 # Medios cuyo archivo en Google News es parejo todo el año. Reuters, Bloomberg y WSJ
@@ -71,23 +72,6 @@ def fetch_volume(day: date) -> dict[str, int]:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(counts))
     return counts
-
-
-def load_daily(symbol: str) -> dict[date, dict]:
-    resp = requests.get(
-        f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
-        params={"interval": "1d", "range": "2y"},
-        headers={"User-Agent": "Mozilla/5.0"}, timeout=20,
-    )
-    resp.raise_for_status()
-    result = resp.json()["chart"]["result"][0]
-    quote = result["indicators"]["quote"][0]
-    bars = {}
-    for i, t in enumerate(result["timestamp"]):
-        bar = {k: quote[k][i] for k in ("open", "high", "low", "close")}
-        if None not in bar.values():
-            bars[datetime.fromtimestamp(t, timezone.utc).date()] = bar
-    return bars
 
 
 def build(days: list[date], volume: dict, headlines: dict, labels: dict,
