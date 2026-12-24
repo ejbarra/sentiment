@@ -1,16 +1,18 @@
 OIL_DIRECT = {
     "name": "OIL_DIRECT",
     "terms": [
-        "crude oil", "crude", "WTI", "Brent", "OPEC", "OPEC+",
+        "oil", "crude oil", "crude", "WTI", "Brent", "OPEC", "OPEC+",
         "petroleum", "petróleo", "oil price", "oil market",
         "oil production", "oil supply", "oil demand", "oil inventory",
-        "barrel", "bbls", "refinery", "gasoline", "diesel", "fuel oil",
+        "barrel", "bbls", "refinery", "refineries", "gasoline", "diesel", "fuel oil",
         "natural gas", "LNG", "pipeline", "upstream", "downstream",
         "oil field", "oilfield", "shale", "fracking", "EIA", "IEA",
         "Strategic Petroleum Reserve", "SPR", "energy market",
         "oil rig", "tanker", "supertanker", "VLCC", "energy prices",
         "oil exports", "oil imports", "oil output", "oil stockpile",
         "oil futures", "oil rally", "oil slump", "oil crash",
+        "OPEP", "OPEP+", "crudo", "barril", "refinería", "gasolina", "diésel",
+        "gas natural", "oleoducto", "petrolero", "petrolera", "gasóleo",
     ],
     "weight": 1.0,
 }
@@ -30,6 +32,8 @@ OIL_GEOPOLITICAL = {
         "UAE", "Russia", "Kazakhstan", "Azerbaijan", "Angola",
         "Permian Basin", "Eagle Ford", "Bakken",
         "geopolitical tension", "geopolitical risk", "proxy war",
+        "Ormuz", "Oriente Medio", "Oriente Próximo", "Irán", "Irak",
+        "Arabia Saudita", "Arabia Saudí", "Rusia", "sanciones", "guerra",
         "nuclear deal", "drone attack", "Houthi", "Red Sea attack",
     ],
     "weight": 0.75,
@@ -81,8 +85,6 @@ OIL_SUPPLY_CHAIN = {
     ],
     "weight": 0.65,
 }
-
-RELEVANCE_THRESHOLD = 0.6
 
 CATEGORIES = [
     OIL_DIRECT,

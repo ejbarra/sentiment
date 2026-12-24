@@ -7,7 +7,7 @@ termina y se persisten los resultados.
 
 El proyecto es un pipeline construido con **LangGraph** (`graph.py`) que recolecta noticias
 sobre petróleo, las filtra por relevancia e idioma, las resume y clasifica con un LLM local
-(**Ollama / Qwen3.5:9B**), y agrega los resultados en una señal de sentimiento de mercado
+(**Ollama**, modelo definido en `config.py`), y agrega los resultados en una señal de sentimiento de mercado
 (bullish/bearish). El estado fluye entre nodos como un diccionario tipado (`PipelineState`,
 definido en `state.py`).
 
@@ -21,9 +21,9 @@ build_graph()  (graph.py)
 graph.invoke({})
       │
       ▼
- fetch ──▶ filter ──┬──▶ summarize ──▶ score ──▶ aggregate ──▶ END
-                     │
-                     └──▶ END   (si no quedan artículos relevantes)
+ fetch ──▶ filter ──▶ dedup ──┬──▶ summarize ──▶ score ──▶ aggregate ──▶ END
+                               │
+                               └──▶ END   (si no quedan artículos nuevos)
       │
       ▼
 print_report()  +  NewsCache.record_run()  +  output.json
@@ -36,14 +36,15 @@ flowchart TD
     Start(["python main.py"]) --> Build["build_graph()\ngraph.py"]
     Build --> Invoke["graph.invoke({})"]
 
-    Invoke --> Fetch["fetch\nnodes/fetcher.py\nRSS x24 feeds → raw_articles"]
+    Invoke --> Fetch["fetch\nnodes/fetcher.py\nfeeds RSS → raw_articles"]
     Fetch --> Filter["filter\nnodes/filter.py\nidioma + antigüedad + relevancia"]
 
-    Filter --> Cond{"¿quedan\nfiltered_articles?"}
+    Filter --> Dedup["dedup\nnodes/dedup.py\nya analizados + titulares repetidos"]
+    Dedup --> Cond{"¿quedan\nfiltered_articles?"}
     Cond -- no --> End(["END"])
-    Cond -- sí --> Summarize["summarize\nnodes/summarizer.py\nOllama: resumen JSON"]
+    Cond -- sí --> Summarize["summarize\nnodes/summarizer.py\nOllama: solo textos largos"]
 
-    Summarize --> Score["score\nnodes/scorer.py\ndedup SQLite + Ollama: sentimiento"]
+    Summarize --> Score["score\nnodes/scorer.py\nOllama: sentimiento + razón"]
     Score --> Aggregate["aggregate\nnodes/aggregator.py\nscore ponderado + señal"]
     Aggregate --> End
 
@@ -53,7 +54,7 @@ flowchart TD
     Output --> Done(["Fin"])
 
     Score -.->|"store() por artículo"| DB[("news_cache.db\nanalyzed_news")]
-    Score -.->|"is_duplicate()"| DB
+    Dedup -.->|"is_duplicate()"| DB
 ```
 
 ---
@@ -77,7 +78,7 @@ flowchart TD
 
 **Entrada:** estado vacío. **Salida:** `raw_articles` + reinicio de todos los contadores.
 
-- Recorre `RSS_FEEDS` (`feeds.py`, 24 fuentes: petróleo/energía en inglés y español, y medios
+- Descarga en paralelo `RSS_FEEDS` (`feeds.py`: petróleo/energía en inglés y español, y medios
   geopolíticos como Al Jazeera).
 - Por cada feed:
   - Comprueba si está deshabilitado por *cooldown* (`_is_feed_available`). Un feed que falla
@@ -85,7 +86,8 @@ flowchart TD
     con reintento automático al expirar el cooldown.
   - Descarga el RSS con `requests` (timeout 15s, `User-Agent` propio) y lo parsea con
     `feedparser`.
-  - Toma como máximo `MAX_ARTICLES_PER_FEED` (5) entradas por feed.
+  - Normaliza la fecha a UTC (si el feed no la da, la busca en la URL), ordena de más nueva a más
+    vieja y toma como máximo `MAX_ARTICLES_PER_FEED` (5) entradas por feed.
   - Normaliza cada entrada a un dict `Article` con campos vacíos/por defecto (score, sentimiento,
     idioma, etc. se completan en fases posteriores).
   - Si la petición falla, incrementa el contador de fallos del feed (`_record_feed_failure`).
@@ -115,6 +117,10 @@ Por cada artículo, se aplican tres filtros en orden (cualquiera que falle desca
    - Solo pasan artículos con `score >= RELEVANCE_THRESHOLD` (0.6); el resto se descarta
      (`discarded_count`).
 
+**Duplicados** (`nodes/dedup.py`): antes de usar el LLM se quitan los artículos ya guardados en
+`analyzed_news` (hash de título + URL) y los titulares casi iguales dentro de la misma corrida
+(`TITLE_SIMILARITY`).
+
 **Nodo condicional** (`graph.py: _has_articles`): si `filtered_articles` queda vacío, el grafo
 salta directo a `END` sin pasar por `summarize/score/aggregate` (evita llamadas innecesarias al
 LLM).
@@ -125,42 +131,27 @@ LLM).
 
 **Entrada:** `filtered_articles`. **Salida:** mismos artículos + `llm_summary`.
 
-- Para cada artículo filtrado, llama a Ollama (`POST /api/chat`, modelo `qwen3.5:9b`,
-  `temperature=0`, `think=False`) con un prompt de sistema que pide un resumen JSON
-  (`{"summary": "..."}`) de máximo 80 palabras, enfocado en el impacto sobre oferta/demanda/precio
-  del petróleo, respetando el idioma original del artículo.
-- Limpia la respuesta si viene envuelta en ```` ```json ```` y parsea el JSON.
-- Si falla la llamada o el parseo, hace *fallback*: usa los primeros 300 caracteres del
-  `summary` original como `llm_summary`.
+- Limpia el HTML del texto. Si tiene menos de `SUMMARIZE_MIN_CHARS` caracteres se usa tal cual.
+- Los textos más largos se resumen con Ollama (JSON `{"summary": "..."}`, máximo 80 palabras).
+- Si falla la llamada, usa el comienzo del texto original.
 
 ---
 
 ## 5. Nodo `score` (`nodes/scorer.py`)
 
-**Entrada:** `filtered_articles`. **Salida:** `scored_articles` + `duplicate_count`.
+**Entrada:** `filtered_articles`. **Salida:** `scored_articles` + `failed_count`.
 
-1. **Deduplicación** — se calcula `article_hash = sha256(title|url)` y se consulta
-   `NewsCache.is_duplicate()` contra la tabla SQLite `analyzed_news` (`news_cache.db`). Si el
-   artículo ya fue analizado en una corrida anterior, se descarta silenciosamente (cuenta como
-   duplicado).
-2. **Clasificación de sentimiento** (`score_article`) — llama a Ollama (mismo modelo, prompt de
-   sistema estricto: responder solo una etiqueta de `bullish | medium bullish | neutral |
-   medium bearish | bearish`, sin explicación):
-   - **Intento 1** con `temperature=0`.
-   - Si la respuesta no produce una etiqueta válida tras `clean_label()` (limpieza de tags
-     `<think>`, puntuación, etc.), se hace **intento 2** con `temperature=0.1`.
-   - Si ambos intentos fallan o hay timeout/excepción, se cae a `"neutral"` como fallback seguro,
-     marcando `success=False` (y por tanto **no** se cachea ese resultado).
-3. Se mapea la etiqueta a un valor numérico (`SENTIMENT_VALUE_MAP`: bearish=-2 … bullish=+2) y se
-   infiere `impact_level` (`high` si |valor|=2, `medium` si |valor|=1, `low` si neutral).
-4. Si la clasificación tuvo éxito, se guarda en `NewsCache.store()` (tabla `analyzed_news`) para
-   que no vuelva a analizarse en corridas futuras.
-5. Se acumulan latencia total y conteo de reintentos para logging.
-6. `duplicate_count = artículos_filtrados - artículos_puntuados`.
+1. `score_article` pide a Ollama la etiqueta y una razón breve. El prompt define el sentimiento como
+   **efecto sobre el precio del crudo**, no como noticia buena o mala: un ataque a petroleros es
+   `bullish`. El formato JSON y las cinco etiquetas válidas se imponen con un esquema.
+2. Si la respuesta no es válida o hay un error, reintenta una vez con `temperature=0.1`.
+3. Si vuelve a fallar, el artículo **se excluye** de la señal, se cuenta en `failed_count` y no se
+   cachea, así que la próxima corrida lo reintenta. Un fallo nunca se convierte en `neutral`.
+4. La etiqueta se convierte en valor (`SENTIMENT_VALUE_MAP`, -2 a +2) y en `impact_level` (`high` si
+   |valor|=2, `medium` si 1, `low` si neutral), y se guarda en `analyzed_news`.
 
-> Si **todos** los artículos filtrados resultan duplicados, `scored_articles` queda vacío. El
-> pipeline sigue hacia `aggregate`, pero `main.py` lo reporta como **"NO NEW DATA"** en vez de
-> mostrar una señal neutral engañosa.
+> `main.py` comprueba antes de empezar que Ollama responde y que el modelo está instalado; si no,
+> termina con un mensaje y no registra la corrida.
 
 ---
 
@@ -168,7 +159,7 @@ LLM).
 
 **Entrada:** `scored_articles`. **Salida:** `aggregate_signal`, `aggregate_score`, `top_drivers`.
 
-- Si no hay artículos puntuados: señal `neutral`, score `0.0`, sin drivers.
+- Si no hay artículos puntuados: señal `no data`, score `0.0`, sin drivers.
 - En caso contrario, calcula un **promedio ponderado** del `sentiment_score` de cada artículo,
   usando `IMPACT_WEIGHT` (`high=1.5, medium=1.0, low=0.5`) como peso, y recorta el resultado al
   rango `[-2, 2]`.
@@ -219,7 +210,7 @@ python plot_history.py [--db ruta.db] [--output out.png] [--show]
 
 ## Dependencias externas en tiempo de ejecución
 
-- **Ollama** corriendo en `http://localhost:11434` con el modelo `qwen3.5:9b` descargado
+- **Ollama** corriendo en `http://localhost:11434` con el modelo de `config.py` descargado
   (usado por `summarize` y `score`).
-- Acceso a internet para los 24 feeds RSS de `feeds.py`.
+- Acceso a internet para los feeds RSS de `feeds.py`.
 - SQLite local (`news_cache.db`, creado automáticamente si no existe).

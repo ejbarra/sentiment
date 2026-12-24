@@ -1,8 +1,9 @@
 import logging
 import re
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
-from langdetect import detect as ld_detect, LangDetectException
+from langdetect import DetectorFactory, LangDetectException, detect as ld_detect
 
 from config import MAX_NEWS_AGE_HOURS, RELEVANCE_THRESHOLD, SUPPORTED_LANGUAGES
 from wordlist import CATEGORIES, OIL_DIRECT
@@ -10,11 +11,17 @@ from state import PipelineState
 
 logger = logging.getLogger(__name__)
 
+DetectorFactory.seed = 0  # sin semilla, el mismo titular puede dar idiomas distintos
+
+# Ningun feed publica en estos idiomas: son titulares en español mal detectados.
+_MISREAD_SPANISH = {"ca", "pt", "it"}
+
 
 def _term_pattern(term: str) -> re.Pattern:
     # Boundary via lookaround (not \b) so terms ending in symbols like "OPEC+" still
     # require a non-alphanumeric neighbor instead of \b's word/non-word symmetry quirk.
-    return re.compile(rf"(?<![a-zA-Z0-9]){re.escape(term.lower())}(?![a-zA-Z0-9])")
+    # Plural opcional: "tanker" tambien debe encontrar "tankers".
+    return re.compile(rf"(?<![^\W_]){re.escape(term.lower())}(?:e?s)?(?![^\W_])")
 
 
 _OIL_DIRECT_PATTERNS = [(term, _term_pattern(term)) for term in OIL_DIRECT["terms"]]
@@ -50,7 +57,10 @@ def _is_within_age_limit(published: str, max_hours: int) -> bool:
         pub_str = published.strip()
         if pub_str.endswith("Z"):
             pub_str = pub_str[:-1] + "+00:00"
-        pub_date = datetime.fromisoformat(pub_str)
+        try:
+            pub_date = datetime.fromisoformat(pub_str)
+        except ValueError:
+            pub_date = parsedate_to_datetime(pub_str)  # RFC 822, el formato normal de RSS
         if pub_date.tzinfo is None:
             pub_date = pub_date.replace(tzinfo=timezone.utc)
         now = datetime.now(timezone.utc)
@@ -64,7 +74,7 @@ def _is_within_age_limit(published: str, max_hours: int) -> bool:
 def detect_language(text: str) -> str:
     try:
         code = ld_detect(text)
-        return code
+        return "es" if code in _MISREAD_SPANISH else code
     except LangDetectException:
         return "unknown"
 

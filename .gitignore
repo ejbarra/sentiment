@@ -13,3 +13,5 @@ errores.txt
 data/raw/
 models/
 *.log/
+*.db-shm
+*.db-wal

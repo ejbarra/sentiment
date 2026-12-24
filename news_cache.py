@@ -52,6 +52,11 @@ class NewsCache:
                 top_drivers               TEXT NOT NULL
             )
         """)
+        # Columnas agregadas despues; las filas viejas quedan en NULL.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(run_history)")}
+        for name, sql_type in (("model", "TEXT"), ("failed_count", "INTEGER")):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE run_history ADD COLUMN {name} {sql_type}")
         conn.commit()
 
     @staticmethod
@@ -104,14 +109,17 @@ class NewsCache:
         language_discarded_count: int,
         sentiment_breakdown: dict,
         top_drivers: list,
+        model: str,
+        failed_count: int,
     ) -> None:
         conn = self._connect()
         conn.execute(
             """INSERT INTO run_history
                (run_timestamp, aggregate_signal, aggregate_score, raw_articles,
                 analyzed_articles, discarded_count, duplicate_count, expired_count,
-                language_discarded_count, sentiment_breakdown, top_drivers)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                language_discarded_count, sentiment_breakdown, top_drivers,
+                model, failed_count)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 run_timestamp,
                 aggregate_signal,
@@ -124,6 +132,8 @@ class NewsCache:
                 language_discarded_count,
                 json.dumps(sentiment_breakdown, ensure_ascii=False),
                 json.dumps(top_drivers, ensure_ascii=False),
+                model,
+                failed_count,
             ),
         )
         conn.commit()

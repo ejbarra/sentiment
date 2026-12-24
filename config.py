@@ -1,7 +1,19 @@
+import os
+
 OLLAMA_BASE_URL = "http://localhost:11434"
-OLLAMA_MODEL = "tev1:4b"
+# Unico lugar donde se elige el modelo. Para probar otro sin editar:
+#   OIL_MODEL=qwen3.5:9b python main.py
+OLLAMA_MODEL = os.environ.get("OIL_MODEL", "qwen3.5:4b-q8_0")
+OLLAMA_TIMEOUT = 60
+OLLAMA_NUM_CTX = 4096
 
 RELEVANCE_THRESHOLD = 0.6
+
+# Textos mas cortos que esto se clasifican directo, sin resumirlos antes.
+SUMMARIZE_MIN_CHARS = 900
+
+# Similitud minima entre titulos (0-1) para tratarlos como la misma noticia.
+TITLE_SIMILARITY = 0.7
 
 MAX_ARTICLES_PER_FEED = 5
 REQUEST_TIMEOUT = 15

@@ -5,7 +5,7 @@ Multi-agent sentiment analyzer for crude oil news using LangGraph + Ollama.
 ## Stack
 
 - LangGraph — orchestration
-- Ollama (llama3.2:3b) — summarization + sentiment scoring
+- Ollama (qwen3.5:4b-q8_0) — sentiment scoring, and summaries of long articles
 - feedparser — RSS ingestion
 
 ## Setup
@@ -19,7 +19,7 @@ pip install -r requirements.txt
 Ollama must be running locally with the model pulled:
 
 ```bash
-ollama pull llama3.2:3b
+ollama pull qwen3.5:4b-q8_0
 ollama serve
 ```
 
@@ -34,9 +34,9 @@ Output is printed to stdout and written to `output.json`.
 ## Pipeline
 
 ```
-fetch → filter → summarize → score → aggregate
-              ↓
-          (no articles) → end
+fetch → filter → dedup → summarize → score → aggregate
+                   ↓
+          (no new articles) → end
 ```
 
 ### Nodes
@@ -45,8 +45,9 @@ fetch → filter → summarize → score → aggregate
 |---|---|---|
 | fetch | nodes/fetcher.py | Downloads articles from RSS feeds |
 | filter | nodes/filter.py | Two-layer wordlist filter with scoring |
-| summarize | nodes/summarizer.py | LLM summary focused on oil market impact |
-| score | nodes/scorer.py | LLM sentiment + impact level per article |
+| dedup | nodes/dedup.py | Drops articles already analyzed and repeated headlines |
+| summarize | nodes/summarizer.py | LLM summary, only for long articles |
+| score | nodes/scorer.py | LLM sentiment (effect on crude price) + reason per article |
 | aggregate | nodes/aggregator.py | Weighted average → final signal |
 
 ## Configuration
@@ -59,14 +60,24 @@ Edit `feeds.py` to add/remove RSS sources.
 
 | Score range | Signal |
 |---|---|
-| > +0.15 | BULLISH |
-| < -0.15 | BEARISH |
-| -0.15 to +0.15 | NEUTRAL |
+| > +1.5 | BULLISH |
+| +0.5 to +1.5 | MEDIUM BULLISH |
+| -0.5 to +0.5 | NEUTRAL |
+| -1.5 to -0.5 | MEDIUM BEARISH |
+| < -1.5 | BEARISH |
+| no articles scored | NO DATA |
 
-## Switching to mistral:7b
+## Switching models
 
-In `config.py`:
+Change `OLLAMA_MODEL` in `config.py`, or for a single run:
 
-```python
-OLLAMA_MODEL = "mistral:7b"
+```bash
+OIL_MODEL=qwen3.5:9b python main.py
+```
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest
 ```
