@@ -84,6 +84,18 @@ OIL_MODEL=qwen3.5:9b uv run main.py
 uv run pytest
 ```
 
+## Checking the signal against real prices
+
+```bash
+uv run backtest.py                # last 250 market days (first run takes ~35 min)
+uv run backtest.py --report-only  # re-analyze what is already classified
+```
+
+Rebuilds the signal for each past day from Google News headlines published in the 24 h
+before 13:00 UTC, and compares it with WTI and with the USO/BNO funds before and after that
+time. Results are cached in `backtest_data/` per model and prompt, so rerun it after changing
+either one to see whether the change helped.
+
 ## Managing versions
 
 Dependencies live in `pyproject.toml`; `uv.lock` pins the exact versions. Commit both.
