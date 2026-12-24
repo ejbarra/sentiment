@@ -98,8 +98,8 @@ uv run backtest.py                # last 250 market days (first run takes ~35 mi
 uv run backtest.py --report-only  # re-analyze what is already classified
 ```
 
-Rebuilds the signal for each past day from Google News headlines published in the 24 h
-before 13:00 UTC, and compares it with WTI and with the USO/BNO funds before and after that
+Rebuilds the signal for each past day from the previous day's Google News headlines (the
+archive gives only the date, so same-day headlines could leak the future), and compares it with WTI and with the USO/BNO funds before and after that
 time. Results are cached in `backtest_data/` per model and prompt, so rerun it after changing
 either one to see whether the change helped.
 

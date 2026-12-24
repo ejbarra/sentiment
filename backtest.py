@@ -1,8 +1,8 @@
 """Compara la señal de sentimiento con el precio real del crudo.
 
 Para cada dia de mercado reconstruye la señal que habria dado el programa a las
-13:00 UTC con titulares publicados en las 24 h previas (Google News historico) y
-la compara con el precio antes y despues de esa hora.
+13:00 UTC con los titulares del dia anterior (Google News historico) y la compara
+con el precio antes y despues de esa hora.
 
 Uso:
     uv run backtest.py                 # ultimos 250 dias de mercado
@@ -19,6 +19,7 @@ import random
 import re
 import statistics as st
 import time
+from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -72,9 +73,40 @@ def price_at(bars: list[tuple], when: datetime) -> float | None:
     return known[-1] if known else None
 
 
+def known_at(entry: dict) -> datetime | None:
+    """Momento desde el que es seguro que el titular ya era publico.
+
+    El archivo de Google News casi nunca da la hora: pone medianoche de California.
+    Una nota de las 20:00 parece asi de la madrugada, y usarla a las 13:00 seria mirar
+    el futuro. Esos titulares cuentan solo desde que termina su dia.
+    """
+    published = _published_iso(entry)
+    if not published:
+        return None
+    local = datetime.fromisoformat(published).astimezone(ZoneInfo("America/Los_Angeles"))
+    if local.hour == local.minute == local.second == 0:
+        local += timedelta(days=1)  # medianoche siguiente, tambien si cambia el horario
+    return local.astimezone(timezone.utc)
+
+
+def google_news(query: str, after: date, before: date) -> list[dict]:
+    """Titulares del archivo de Google News. Si Google pide ir mas lento, espera."""
+    for wait in (30, 60, 120, 240, 0):
+        resp = requests.get(
+            "https://news.google.com/rss/search",
+            params={"q": f"{query} after:{after} before:{before}", "hl": "en-US", "gl": "US", "ceid": "US:en"},
+            headers={"User-Agent": "OilSentimentBot/2.0"}, timeout=20,
+        )
+        if resp.ok or not wait:
+            break
+        time.sleep(wait)
+    resp.raise_for_status()
+    return feedparser.parse(resp.content).entries
+
+
 def fetch_headlines(day: date) -> list[dict]:
-    """Titulares publicados en las 24 h previas a la hora de decision de `day`."""
-    path = DATA / "headlines" / f"{day}.json"
+    """Titulares que se conocieron en las 24 h previas a la hora de decision de `day`."""
+    path = DATA / "headlines_v2" / f"{day}.json"
     if path.exists():
         return json.loads(path.read_text())
 
@@ -83,23 +115,11 @@ def fetch_headlines(day: date) -> list[dict]:
     chosen: list[dict] = []
     seen: list[set[str]] = []
     for query, limit in QUERIES.items():
-        for attempt in range(4):
-            resp = requests.get(
-                "https://news.google.com/rss/search",
-                params={"q": f"{query} after:{start.date()} before:{day}",
-                        "hl": "en-US", "gl": "US", "ceid": "US:en"},
-                headers={"User-Agent": "OilSentimentBot/2.0"}, timeout=20,
-            )
-            if resp.ok:
-                break
-            time.sleep(5 * (attempt + 1))
-        resp.raise_for_status()
-
-        found = [{"title": e.get("title", ""), "published": _published_iso(e)}
-                 for e in feedparser.parse(resp.content).entries]
-        found = [a for a in found
-                 if a["published"] and start < datetime.fromisoformat(a["published"]) <= end
-                 and _score_article(a["title"])[0] >= 0.6]
+        found = []
+        for entry in google_news(query, start.date(), day):
+            known, title = known_at(entry), entry.get("title", "")
+            if known and start < known <= end and _score_article(title)[0] >= 0.6:
+                found.append({"title": title, "known_at": known.isoformat()})
         # Google ordena por relevancia vista desde hoy; se elige por hash para no
         # heredar que titulares resultaron importantes despues.
         found.sort(key=lambda a: hashlib.sha256(a["title"].encode()).hexdigest())
@@ -265,9 +285,9 @@ def main() -> None:
     days = [t.date() for t, _, _ in prices["USO"] if t.date() < today][-args.days:]
 
     if args.report_only:
-        headlines = {d: fetch_headlines(d) for d in days if (DATA / "headlines" / f"{d}.json").exists()}
+        headlines = {d: fetch_headlines(d) for d in days if (DATA / "headlines_v2" / f"{d}.json").exists()}
     else:
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             headlines = dict(zip(days, pool.map(fetch_headlines, days)))
         print(f"{sum(map(len, headlines.values()))} titulares de {len(days)} dias", flush=True)
         classify(headlines)
