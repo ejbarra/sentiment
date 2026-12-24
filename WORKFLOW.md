@@ -173,7 +173,9 @@ LLM).
 
 ## 7. Cierre en `main.py`
 
-Al volver de `graph.invoke()` con el `final_state` completo:
+Al volver de `graph.invoke()` con el `final_state` completo, `market.py` agrega
+`market_volatility`: el último cierre del índice OVX y el rango esperado de USO en la sesión
+siguiente. Si Yahoo Finance no responde queda en `None` y el reporte sigue. Después:
 
 1. `print_report()` imprime en consola el resumen legible (timestamp, conteos, señal, score,
    desglose por idioma/feed/sentimiento, drivers y el detalle de cada artículo puntuado).

@@ -7,6 +7,7 @@ import requests
 
 from config import OLLAMA_BASE_URL, OLLAMA_MODEL
 from graph import build_graph
+from market import current_volatility
 from news_cache import NewsCache
 
 logging.basicConfig(
@@ -27,6 +28,18 @@ def check_model() -> str | None:
     if not resp.ok:
         return f"El modelo {OLLAMA_MODEL} no esta instalado. Instalalo con: ollama pull {OLLAMA_MODEL}"
     return None
+
+
+def print_volatility(volatility: dict | None) -> None:
+    print("\nExpected move (OVX index, says how much, not which way):")
+    if not volatility:
+        print("  not available (could not get market data)")
+        return
+    v = volatility
+    print(f"  OVX {v['ovx']} at the {v['ovx_date']} close, higher than {v['ovx_percentile']}% of the last year")
+    print(f"  USO high-low range, next session: typically {v['typical_range_pct']}%,"
+          f" 1 day in 10 above {v['high_range_pct']}%")
+    print(f"  (from the {v['similar_days']} days with the most similar OVX)")
 
 
 def print_report(state: dict) -> None:
@@ -50,10 +63,12 @@ def print_report(state: dict) -> None:
     if not scored:
         reason = "the model failed on every article" if failed else "no new articles since the last run"
         print(f"Signal            : NO DATA ({reason})")
+        print_volatility(state.get("market_volatility"))
         print(sep)
         return
     print(f"Signal            : {state.get('aggregate_signal', '').upper()}")
     print(f"Score             : {state.get('aggregate_score', 0.0):+.4f}  (-2 bearish / +2 bullish)")
+    print_volatility(state.get("market_volatility"))
 
     if scored:
         lang_counts = Counter(a.get("idioma_detectado", "?") for a in scored)
@@ -94,6 +109,7 @@ def main() -> None:
 
     logger.info("running pipeline")
     final_state = graph.invoke({})
+    final_state["market_volatility"] = current_volatility()
 
     print_report(final_state)
 
