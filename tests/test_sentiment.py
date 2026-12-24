@@ -82,7 +82,7 @@ class TestParseResponse:
     def test_all_labels(self):
         for label in VALID_SENTIMENTS:
             content = json.dumps({"reason": "x", "sentiment": label})
-            assert parse_response(content) == (label, "x")
+            assert parse_response(content) == (label, "x", "")
 
     def test_no_channel_means_neutral(self):
         content = {"reason": "LNG, not crude", "sentiment": "medium bearish"}
@@ -506,7 +506,7 @@ def _article(title: str) -> dict:
 @patch("nodes.scorer.score_article")
 class TestScoreNode:
     def _result(self, label):
-        return {"label": label, "reason": "why", "latency_ms": 1.0, "retry_used": False, "error": "e"}
+        return {"label": label, "reason": "why", "channel": "supply", "latency_ms": 1.0, "retry_used": False, "error": "e"}
 
     def test_all_five_categories(self, mock_score, mock_cache_cls):
         for label in VALID_SENTIMENTS:

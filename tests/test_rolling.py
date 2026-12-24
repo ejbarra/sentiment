@@ -15,9 +15,9 @@ IDS = count()
 LABELS = {2: "bullish", 1: "medium bullish", 0: "neutral", -1: "medium bearish", -2: "bearish"}
 
 
-def article(value, age=0.0, title="x", event=None):
+def article(value, age=0.0, title="x", event=None, channel="supply"):
     return {"article_hash": str(next(IDS)), "event_id": event, "title": title, "source": "s",
-            "sentiment": LABELS[value], "sentiment_value": value, "age_hours": age}
+            "sentiment": LABELS[value], "sentiment_value": value, "channel": channel, "age_hours": age}
 
 
 @pytest.fixture
@@ -47,6 +47,31 @@ def test_older_news_weighs_half_after_one_half_life():
 
 def test_no_articles_is_no_data():
     assert rolling_signal([])["signal"] == "no data"
+
+
+def test_news_without_effect_on_crude_does_not_dilute_the_signal():
+    result = rolling_signal([article(-2)] * 2 + [article(0, channel="none")] * 20)
+    assert (result["score"], result["articles"], result["ignored"]) == (-2.0, 2, 20)
+    assert rolling_signal([article(0, channel="none")])["signal"] == "no data"
+
+
+def test_a_real_neutral_still_counts():
+    # "El petroleo se mantiene estable" si dice algo del precio.
+    assert rolling_signal([article(-2), article(0, channel="price report")])["score"] == -1.5
+
+
+def test_the_run_signal_also_leaves_them_out():
+    def scored(value, channel):
+        return {"title": "x", "source": "s", "sentiment": LABELS[value], "sentiment_score": float(value),
+                "impact_level": "high" if value else "low", "channel": channel}
+    state = {"scored_articles": [scored(-2, "supply")] + [scored(0, "none")] * 9}
+    assert aggregate_node(state)["aggregate_score"] == -2.0
+    assert len(state["scored_articles"]) == 10  # siguen en el reporte
+
+
+def test_channel_survives_the_cache(cache):
+    cache.store("h", "t", "s", "neutral", 0, NOW.isoformat(), "none")
+    assert cache.recent(NOW, 24)[0]["channel"] == "none"
 
 
 def test_drivers_skip_neutral_and_prefer_recent():

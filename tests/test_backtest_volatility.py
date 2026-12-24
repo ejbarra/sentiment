@@ -57,7 +57,7 @@ def test_predictors_do_not_depend_on_the_target_day():
            for h in range(24 * 60)]
     labels = {"a": "bullish", "b": "neutral", "c": "bearish"}
     args = ({d: {"medios": 10, "hechos": 5} for d in days},
-            {d: [{"title": t} for t in labels] for d in days}, labels)
+            {d: [{"title": t} for t in labels] for d in days}, labels, {})
     ovx = {d: {"close": 40.0} for d in calendar}
 
     original = build(days, *args, bars(), ovx, wti)

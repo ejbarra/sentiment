@@ -41,15 +41,23 @@ def test_pct():
 def test_daily_score_needs_three_headlines():
     labels = {"a": "bullish", "b": "bullish", "c": "bearish"}
     articles = [{"title": t} for t in labels]
-    assert daily_score(articles[:2], labels) is None
-    assert daily_score(articles, labels) == pytest.approx(2 / 3, abs=1e-3)
+    assert daily_score(articles[:2], labels, {}) is None
+    assert daily_score(articles, labels, {}) == pytest.approx(2 / 3, abs=1e-3)
+    # a y b son el mismo hecho: cuentan una vez y empatan con c.
+    assert daily_score(articles, labels, {"a": "a", "b": "a", "c": "c"}) == 0
+
+
+def test_daily_score_leaves_out_headlines_without_effect():
+    labels = {"a": "bullish", "b": "bullish", "c": "bullish", "d": "none", "e": "none"}
+    assert daily_score([{"title": t} for t in labels], labels, {}) == 2
+    assert daily_score([{"title": t} for t in "abde"], labels, {}) is None
 
 
 def test_rows_align_signal_with_following_open():
     day, following = date(2026, 9, 10), date(2026, 9, 11)
     etf = [(datetime(d.year, d.month, d.day, 14, tzinfo=timezone.utc), o, c)
            for d, o, c in ((day, 100.0, 105.0), (following, 120.0, 90.0))]
-    row = build_rows([day], {}, {}, {"WTI": [], "USO": etf, "BNO": etf})[0]
+    row = build_rows([day], {}, {}, {}, {"WTI": [], "USO": etf, "BNO": etf})[0]
     assert row["DESPUES USO mismo dia"] == pytest.approx(5)
     assert row["DESPUES USO a la apertura sig."] == pytest.approx(20)
 

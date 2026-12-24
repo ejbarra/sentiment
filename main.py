@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from config import OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS
+from config import NO_EFFECT, OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS
 from graph import build_graph
 from market import current_volatility
 from news_cache import NewsCache
@@ -37,6 +37,7 @@ def print_rolling(rolling: dict) -> None:
     print(f"Score             : {rolling['score']:+.2f}  (-2 bearish / +2 bullish)")
     few = "  <- few events, the signal is unstable" if rolling["events"] < ROLLING_MIN_EVENTS else ""
     print(f"Events            : {rolling['events']}, from {rolling['articles']} articles{few}")
+    print(f"Left out          : {rolling['ignored']} articles with no effect on crude")
     if rolling["drivers"]:
         print("Main drivers:")
         for driver in rolling["drivers"]:
@@ -103,7 +104,8 @@ def print_report(state: dict) -> None:
                 f"  [{lang:2s}] [{a['sentiment'].upper():16s}] {a['sentiment_score']:+.2f}"
                 f" [{a['impact_level'].upper():6s}] {a['title'][:60]}"
             )
-            print(f"         {a['impact_reason']}")
+            effect = "no effect on crude, not counted: " if a.get("channel") == NO_EFFECT else ""
+            print(f"         {effect}{a['impact_reason']}")
     print(sep)
 
 

@@ -5,6 +5,7 @@ import time
 import requests
 
 from config import (
+    NO_EFFECT,
     OLLAMA_BASE_URL,
     OLLAMA_MODEL,
     OLLAMA_NUM_CTX,
@@ -61,7 +62,7 @@ RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
         "reason": {"type": "string"},
-        "channel": {"type": "string", "enum": ["supply", "demand", "price report", "none"]},
+        "channel": {"type": "string", "enum": ["supply", "demand", "price report", NO_EFFECT]},
         "sentiment": {"type": "string", "enum": list(VALID_SENTIMENTS)},
     },
     "required": ["reason", "channel", "sentiment"],
@@ -89,8 +90,8 @@ def build_payload(title: str, body: str, temperature: float = OLLAMA_TEMPERATURE
     }
 
 
-def parse_response(content: str | None) -> tuple[str, str] | None:
-    """Devuelve (etiqueta, razon), o None si la respuesta no es valida."""
+def parse_response(content: str | None) -> tuple[str, str, str] | None:
+    """Devuelve (etiqueta, razon, via), o None si la respuesta no es valida."""
     try:
         data = json.loads(content or "")
         label = data["sentiment"].strip().lower()
@@ -99,9 +100,10 @@ def parse_response(content: str | None) -> tuple[str, str] | None:
         return None
     if label not in VALID_SENTIMENTS:
         return None
-    if data.get("channel") == "none":
+    channel = data.get("channel", "")
+    if channel == NO_EFFECT:
         label = "neutral"  # si no hay via de efecto sobre el crudo, no hay direccion
-    return label, reason
+    return label, reason, channel
 
 
 def score_article(title: str, body: str) -> dict:
@@ -129,6 +131,7 @@ def score_article(title: str, body: str) -> dict:
             return {
                 "label": parsed[0],
                 "reason": parsed[1],
+                "channel": parsed[2],
                 "latency_ms": (time.time() - start) * 1000,
                 "retry_used": attempt > 0,
                 "error": "",
@@ -138,6 +141,7 @@ def score_article(title: str, body: str) -> dict:
     return {
         "label": None,
         "reason": "",
+        "channel": "",
         "latency_ms": (time.time() - start) * 1000,
         "retry_used": True,
         "error": error,
@@ -175,9 +179,10 @@ def score_node(state: PipelineState) -> PipelineState:
         article["sentiment_value"] = value
         article["impact_level"] = _infer_impact_level(value)
         article["impact_reason"] = result["reason"]
+        article["channel"] = result["channel"]
 
         cache.store(article["article_hash"], title, article.get("source", ""), label, value,
-                    article.get("published", ""))
+                    article.get("published", ""), result["channel"])
         scored.append(article)
         latencies.append(result["latency_ms"])
         logger.info(

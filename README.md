@@ -81,6 +81,10 @@ after its newest article. These values, and the number of events below which the
 that the signal is unstable, are in `config.py`. The signal of the
 current run alone, where every article counts, is shown as `This run only`.
 
+Articles with no effect on crude (gas, gold, company news...) are listed in the report but do
+not count: as "neutral" they would pull the signal toward zero depending on how many there were
+that day. A real neutral, such as "oil holds steady", does count.
+
 `bge-m3` proposes similar headlines and the main model decides whether they are the same
 event. On 112 hand-labeled pairs from July 2026 it joined 28 of 40 correctly and 2 wrongly, so
 some repeats remain. If `bge-m3` is missing, the report continues without grouping.
@@ -112,7 +116,7 @@ uv run pytest
 ## Checking the signal against real prices
 
 ```bash
-uv run backtest.py                # last 250 market days (first run takes ~35 min)
+uv run backtest.py                # last 250 market days (first run takes ~50 min)
 uv run backtest.py --report-only  # re-analyze what is already classified
 ```
 

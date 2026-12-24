@@ -145,7 +145,8 @@ LLM).
    **efecto sobre el precio del crudo**, no como noticia buena o mala: un ataque a petroleros es
    `bullish`. El formato JSON y las cinco etiquetas válidas se imponen con un esquema.
    Antes de la etiqueta el modelo indica por qué vía afecta al crudo (`supply`, `demand`,
-   `price report` o `none`); con `none` la etiqueta es siempre `neutral`. Así no toman dirección
+   `price report` o `none`); con `none` la etiqueta es siempre `neutral`
+   y la noticia no cuenta en ninguna señal, aunque aparece en el reporte. Así no toman dirección
    las noticias de gas, oro, contratos de empresas o política ajena al petróleo.
 2. Si la respuesta no es válida o hay un error, reintenta una vez con `temperature=0.1`.
 3. Si vuelve a fallar, el artículo **se excluye** de la señal, se cuenta en `failed_count` y no se
