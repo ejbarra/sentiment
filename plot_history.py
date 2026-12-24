@@ -1,9 +1,9 @@
 """Grafica la tabla run_history de news_cache.db.
 
 Uso:
-    python plot_history.py                        # lee news_cache.db, guarda sentiment_history.png
-    python plot_history.py --db otra_ruta.db
-    python plot_history.py --output out.png --show
+    uv run plot_history.py                        # lee news_cache.db, guarda sentiment_history.png
+    uv run plot_history.py --db otra_ruta.db
+    uv run plot_history.py --output out.png --show
 """
 import argparse
 import json
