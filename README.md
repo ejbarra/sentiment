@@ -5,7 +5,7 @@ Multi-agent sentiment analyzer for crude oil news using LangGraph + Ollama.
 ## Stack
 
 - LangGraph — orchestration
-- Ollama (qwen3.5:4b-q8_0) — sentiment scoring, and summaries of long articles
+- Ollama (qwen3.5:9b) — sentiment scoring, and summaries of long articles
 - feedparser — RSS ingestion
 - uv — Python version, dependencies and environment
 
@@ -21,7 +21,7 @@ versions in `uv.lock`. There is no need to activate it: `uv run` uses it.
 Ollama must be running locally with the model pulled:
 
 ```bash
-ollama pull qwen3.5:4b-q8_0
+ollama pull qwen3.5:9b
 ollama pull bge-m3              # groups articles about the same event
 ollama serve
 ```
@@ -82,7 +82,7 @@ that the signal is unstable, are in `config.py`. The signal of the
 current run alone, where every article counts, is shown as `This run only`.
 
 `bge-m3` proposes similar headlines and the main model decides whether they are the same
-event. On 112 hand-labeled pairs from July 2026 it joined 30 of 40 correctly and 6 wrongly, so
+event. On 112 hand-labeled pairs from July 2026 it joined 28 of 40 correctly and 2 wrongly, so
 some repeats remain. If `bge-m3` is missing, the report continues without grouping.
 
 ## Expected move
@@ -97,8 +97,11 @@ If the market data cannot be fetched, the report says so and continues.
 Change `OLLAMA_MODEL` in `config.py`, or for a single run:
 
 ```bash
-OIL_MODEL=qwen3.5:9b uv run main.py
+OIL_MODEL=qwen3.5:4b-q8_0 uv run main.py
 ```
+
+The default needs about 7 GB of video memory together with `bge-m3`. `qwen3.5:4b-q8_0` uses
+a little less and is faster, but gives a direction to many more articles that do not affect crude.
 
 ## Tests
 

@@ -20,27 +20,51 @@ from state import PipelineState
 
 logger = logging.getLogger(__name__)
 
-# El criterio es el PRECIO del crudo, no si la noticia es buena o mala. Sin esa
-# aclaracion el modelo marcaba "ataque a petroleros" o "el Brent supera $96" como bearish.
+# El criterio es el PRECIO del crudo, no si la noticia es buena o mala, y hace falta una via
+# concreta (oferta, demanda o el propio precio). Sin eso el modelo daba direccion a noticias de
+# gas, contratos o victimas de guerra. Si cambias este texto, los ejemplos o el modelo, mide de
+# nuevo con titulares que no hayas usado para ajustarlo.
 SYSTEM_PROMPT = """You classify news by its likely effect on the PRICE OF CRUDE OIL (WTI/Brent) over the next few days. Judge the price direction, not whether the news is good or bad for people, companies or economies.
 
-Price UP (bullish): supply lost or threatened (attacks on tankers, refineries, fields or ports; war escalation or blockades around producers or shipping lanes; sanctions on exporters; outages; hurricanes in producing areas; OPEC+ cuts), falling crude inventories, stronger demand, or a report that oil prices are rising.
-Price DOWN (bearish): more supply (output hikes, new export routes, record production, reserve releases, sanctions lifted), ceasefires or de-escalation, rising inventories, weaker demand or lower demand forecasts, or a report that oil prices are falling.
-neutral: no clear effect on crude prices. This includes company contracts, acquisitions, renewables, technology, gold, politics or conflict unrelated to oil supply, and routine data pages without figures.
+Price UP (bullish): supply lost or threatened (attacks on tankers, refineries, fields or ports; military strikes or blockades involving Iran, Gulf producers, Russia or their shipping lanes; new sanctions on exporters; outages; hurricanes in producing areas; OPEC+ cuts), falling crude inventories, stronger demand, or a report that oil prices are rising.
+Price DOWN (bearish): more supply (output hikes, new export routes, record production, reserve releases, sanctions lifted or waived, blocked shipping resuming), ceasefires, talks or de-escalation, rising crude inventories, weaker demand or lower demand or price forecasts, or a report that oil prices are falling.
+neutral: everything else, even if it mentions oil, energy or war:
+- natural gas and LNG, gold and metals, electricity, renewables, nuclear
+- company news: contracts, projects, results, acquisitions, shares, appointments
+- human, legal or political stories about a conflict that do not change oil supply (victims, protests, trials, aid, funerals, diplomacy between countries that do not export oil)
+- stock markets, currencies, explainers, periodic reports or price pages that do not say what changed
+A dramatic headline is not enough: there must be a concrete effect on crude supply, crude demand or its price.
 
 Use "bullish"/"bearish" for a strong direct effect and "medium bullish"/"medium bearish" for a moderate or indirect one. The news may be in English or Spanish.
 
-Reply with JSON. "reason": at most 15 words on the effect on crude supply, demand or price."""
+Reply with JSON. "reason": at most 15 words on the effect on crude supply, demand or price. "channel": what the news changes: "supply" (barrels lost, added or at risk), "demand", "price report" (it says how oil prices moved) or "none". If "none", the sentiment is neutral.
 
-# Ollama obliga al modelo a cumplir este esquema. "reason" va primero para que
-# decida la etiqueta despues de razonar el efecto.
+Examples (channel, sentiment):
+"Shell ships first LNG cargo from new Canadian terminal" -> none, neutral (LNG is not crude)
+"TechnipFMC wins subsea contract offshore Angola" -> none, neutral (company news)
+"Small offshore field starts production in Vietnam" -> none, neutral (too small to move world prices)
+"Families mourn victims of strike in Beirut" -> none, neutral (no oil supply involved)
+"Senate debates military aid package for Taiwan" -> none, neutral
+"Wall Street opens higher as traders weigh war and earnings" -> none, neutral (stock market)
+"What is OPEC and how does it work?" -> none, neutral (explainer)
+"Oil flat as traders weigh supply risks" -> price report, neutral (price did not move)
+"Drones hit export terminal in Novorossiysk" -> supply, bullish (barrels lost)
+"Missiles fired at US base in Qatar" -> supply, medium bullish (risk to Gulf supply)
+"Nigerian oil workers call off strike" -> supply, medium bearish (barrels return)
+"Tehran and Washington agree to resume talks" -> supply, medium bearish (risk falls)
+"Crude climbs 3% to two-month high" -> price report, bullish
+"El Brent retrocede un 2%" -> price report, bearish"""
+
+# Ollama obliga al modelo a cumplir este esquema. El orden importa: primero razona el
+# efecto, luego dice por que via, y solo entonces decide la etiqueta.
 RESPONSE_SCHEMA = {
     "type": "object",
     "properties": {
         "reason": {"type": "string"},
+        "channel": {"type": "string", "enum": ["supply", "demand", "price report", "none"]},
         "sentiment": {"type": "string", "enum": list(VALID_SENTIMENTS)},
     },
-    "required": ["reason", "sentiment"],
+    "required": ["reason", "channel", "sentiment"],
 }
 
 
@@ -73,7 +97,11 @@ def parse_response(content: str | None) -> tuple[str, str] | None:
         reason = str(data.get("reason", "")).strip()
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    return (label, reason) if label in VALID_SENTIMENTS else None
+    if label not in VALID_SENTIMENTS:
+        return None
+    if data.get("channel") == "none":
+        label = "neutral"  # si no hay via de efecto sobre el crudo, no hay direccion
+    return label, reason
 
 
 def score_article(title: str, body: str) -> dict:
