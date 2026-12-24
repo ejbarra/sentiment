@@ -60,6 +60,7 @@ def _parse_entry(entry: dict, source_name: str) -> dict:
         "sentiment":          "",
         "sentiment_score":    0.0,
         "sentiment_value":    0,
+        "channel":            "",
         "impact_level":       "",
         "impact_reason":      "",
         "idioma_detectado":   "",

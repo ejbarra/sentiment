@@ -62,6 +62,7 @@ class NewsCache:
             ("run_history", "events_24h", "INTEGER"),
             ("analyzed_news", "published", "TEXT"),
             ("analyzed_news", "event_id", "TEXT"),
+            ("analyzed_news", "channel", "TEXT"),
         ):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             if name not in columns:
@@ -88,12 +89,13 @@ class NewsCache:
         sentiment: str,
         sentiment_value: int,
         published: str = "",
+        channel: str = "",
     ) -> None:
         conn = self._connect()
         conn.execute(
             """INSERT OR REPLACE INTO analyzed_news
-               (article_hash, title, source, timestamp, sentiment, sentiment_value, published)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+               (article_hash, title, source, timestamp, sentiment, sentiment_value, published, channel)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 article_hash,
                 title,
@@ -102,6 +104,7 @@ class NewsCache:
                 sentiment,
                 sentiment_value,
                 published,
+                channel,
             ),
         )
         conn.commit()
@@ -113,19 +116,19 @@ class NewsCache:
         Si no se conoce la fecha de publicacion se usa la de analisis.
         """
         rows = self._connect().execute(
-            "SELECT article_hash, event_id, title, source, sentiment, sentiment_value, "
+            "SELECT article_hash, event_id, title, source, sentiment, sentiment_value, channel, "
             "COALESCE(NULLIF(published, ''), timestamp) "
             "FROM analyzed_news"
         )
         articles = []
-        for article_hash, event_id, title, source, sentiment, value, when in rows:
+        for article_hash, event_id, title, source, sentiment, value, channel, when in rows:
             moment = datetime.fromisoformat(when)
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=timezone.utc)
             age = max((now - moment).total_seconds() / 3600, 0.0)
             if age <= hours:
                 articles.append({"article_hash": article_hash, "event_id": event_id, "title": title, "source": source or "", "sentiment": sentiment,
-                                 "sentiment_value": value, "age_hours": age})
+                                 "sentiment_value": value, "channel": channel or "", "age_hours": age})
         return articles
 
     def set_events(self, events: dict[str, str]) -> None:

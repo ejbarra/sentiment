@@ -1,6 +1,6 @@
 import logging
 
-from config import ROLLING_HALF_LIFE_HOURS
+from config import NO_EFFECT, ROLLING_HALF_LIFE_HOURS
 from state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -26,10 +26,14 @@ def rolling_signal(articles: list[dict]) -> dict:
 
     Cada hecho cuenta una vez, lo cuenten uno o diez medios. Su valor es el promedio de sus
     noticias y su actualidad la de la mas nueva. El peso por impacto es el de cada corrida,
-    y se reduce a la mitad cada ROLLING_HALF_LIFE_HOURS horas.
+    y se reduce a la mitad cada ROLLING_HALF_LIFE_HOURS horas. Las noticias sin efecto en el
+    crudo no cuentan: como "neutrales" acercarian la señal a cero segun cuantas hubiera ese dia.
     """
+    total = len(articles)
+    articles = [a for a in articles if a["channel"] != NO_EFFECT]
+    ignored = total - len(articles)
     if not articles:
-        return {"signal": "no data", "score": 0.0, "articles": 0, "events": 0, "drivers": []}
+        return {"signal": "no data", "score": 0.0, "articles": 0, "events": 0, "ignored": ignored, "drivers": []}
 
     groups: dict[str, list[dict]] = {}
     for article in articles:
@@ -55,17 +59,17 @@ def rolling_signal(articles: list[dict]) -> dict:
         label = _aggregate_to_signal(value).upper()
         drivers.append(f"[{label}] {newest['title'][:80]} ({newest['source']}{others}, {age:.0f}h ago)")
     return {"signal": _aggregate_to_signal(score), "score": score, "articles": len(articles),
-            "events": len(groups), "drivers": drivers}
+            "events": len(groups), "ignored": ignored, "drivers": drivers}
 
 
 def aggregate_node(state: PipelineState) -> PipelineState:
-    articles = state["scored_articles"]
+    articles = [a for a in state["scored_articles"] if a.get("channel") != NO_EFFECT]
 
     if not articles:
         state["aggregate_signal"] = "no data"  # no es lo mismo que "neutral"
         state["aggregate_score"] = 0.0
         state["top_drivers"] = []
-        logger.info("aggregate_node no scored articles")
+        logger.info("aggregate_node no relevant articles")
         return state
 
     total_weight = 0.0

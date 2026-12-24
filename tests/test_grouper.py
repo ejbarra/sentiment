@@ -18,7 +18,7 @@ def fake_embed(texts):
 
 def article(title, value=2, age=1.0, event=None):
     return {"article_hash": title, "event_id": event, "title": title, "source": "s",
-            "sentiment": "bullish", "sentiment_value": value, "age_hours": age}
+            "sentiment": "bullish", "sentiment_value": value, "channel": "supply", "age_hours": age}
 
 
 @pytest.fixture

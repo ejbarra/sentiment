@@ -14,6 +14,7 @@ class Article(TypedDict):
     sentiment: str            # bullish | medium bullish | neutral | medium bearish | bearish
     sentiment_score: float    # -2.0 a 2.0
     sentiment_value: int      # -2, -1, 0, 1, 2
+    channel: str              # supply | demand | price report | none (sin efecto en el crudo)
     impact_level: str         # high | medium | low
     impact_reason: str
     idioma_detectado: str     # en | es | unknown

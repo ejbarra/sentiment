@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 
-from backtest import DATA, DECISION_HOUR_UTC, daily_score, google_news, known_at, load_labels, load_prices, pct, price_at
+from backtest import DATA, DECISION_HOUR_UTC, daily_score, google_news, known_at, load_events, load_labels, load_prices, pct, price_at
 from config import SENTIMENT_VALUE_MAP
 from market import load_daily
 
@@ -59,13 +59,13 @@ def fetch_volume(day: date) -> dict[str, int]:
     return counts
 
 
-def build(days: list[date], volume: dict, headlines: dict, labels: dict,
+def build(days: list[date], volume: dict, headlines: dict, labels: dict, events: dict,
           uso: dict, ovx: dict, wti: list) -> dict[str, np.ndarray]:
     """Una fila por dia. Todo lo que no es objetivo se conoce a las 13:00 UTC."""
     calendar = sorted(uso)
     position = {d: i for i, d in enumerate(calendar)}
     log_range = {d: np.log(100 * np.log(b["high"] / b["low"])) for d, b in uso.items()}
-    scores = {d: daily_score(headlines[d], labels) for d in days}
+    scores = {d: daily_score(headlines[d], labels, events.get(d, {})) for d in days}
 
     rows = []
     for n, day in enumerate(days):
@@ -78,7 +78,8 @@ def build(days: list[date], volume: dict, headlines: dict, labels: dict,
         evening = datetime(yesterday.year, yesterday.month, yesterday.day, 19, tzinfo=timezone.utc)
         overnight = pct(price_at(wti, evening), price_at(wti, when))
         previous = days[n - 1]
-        values = [SENTIMENT_VALUE_MAP[labels[a["title"]]] for a in headlines[day] if a["title"] in labels]
+        values = [SENTIMENT_VALUE_MAP[labels[a["title"]]] for a in headlines[day]
+                  if labels.get(a["title"]) in SENTIMENT_VALUE_MAP]
         if None in (overnight, scores[day], scores[previous]) or yesterday not in ovx:
             continue
 
@@ -194,7 +195,7 @@ def main() -> None:
         volume = dict(zip(days, pool.map(fetch_volume, days)))
     uso, ovx = load_daily("USO"), load_daily("^OVX")
     days = [d for d in days if d in uso]
-    report(build(days, volume, headlines, load_labels(), uso, ovx, load_prices("CL=F", "1h")))
+    report(build(days, volume, headlines, load_labels(), load_events(), uso, ovx, load_prices("CL=F", "1h")))
 
 
 if __name__ == "__main__":

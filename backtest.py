@@ -27,12 +27,13 @@ from pathlib import Path
 import feedparser
 import requests
 
-from config import OLLAMA_MODEL, SENTIMENT_VALUE_MAP
-from nodes.aggregator import aggregate_node
+from config import NO_EFFECT, OLLAMA_MODEL, SENTIMENT_VALUE_MAP
+from nodes.aggregator import rolling_signal
 from nodes.dedup import _same_story, _title_words
 from nodes.fetcher import _published_iso
 from nodes.filter import _score_article
-from nodes.scorer import SYSTEM_PROMPT, _infer_impact_level, score_article
+from nodes.grouper import assign_events
+from nodes.scorer import SYSTEM_PROMPT, score_article
 
 DATA = Path(__file__).parent / "backtest_data"
 DECISION_HOUR_UTC = 13  # antes de abrir la bolsa de Nueva York
@@ -141,10 +142,24 @@ def labels_path() -> Path:
 
 
 def load_labels() -> dict[str, str]:
+    """{titular: etiqueta}, con NO_EFFECT para los que no afectan al crudo."""
     path = labels_path()
     if not path.exists():
         return {}
-    return {r["title"]: r["label"] for r in map(json.loads, path.read_text().splitlines())}
+    return {r["title"]: NO_EFFECT if r.get("channel") == NO_EFFECT else r["label"]
+            for r in map(json.loads, path.read_text().splitlines())}
+
+
+def events_path() -> Path:
+    return labels_path().with_name(labels_path().name.replace("labels_", "events_"))
+
+
+def load_events() -> dict[date, dict[str, str]]:
+    """{dia: {titular: hecho}}"""
+    if not events_path().exists():
+        return {}
+    rows = map(json.loads, events_path().read_text().splitlines())
+    return {date.fromisoformat(r["day"]): r["events"] for r in rows}
 
 
 def classify(headlines: dict[date, list[dict]]) -> None:
@@ -158,10 +173,11 @@ def classify(headlines: dict[date, list[dict]]) -> None:
     start = time.time()
     with labels_path().open("a") as out, ThreadPoolExecutor(max_workers=6) as pool:
         # Varios hilos solo aceleran si Ollama tiene OLLAMA_NUM_PARALLEL > 1.
-        results = pool.map(lambda t: score_article(t.rsplit(" - ", 1)[0], "")["label"], pending)
-        for i, (title, label) in enumerate(zip(pending, results), 1):
-            if label:
-                out.write(json.dumps({"title": title, "label": label}, ensure_ascii=False) + "\n")
+        results = pool.map(lambda t: score_article(t.rsplit(" - ", 1)[0], ""), pending)
+        for i, (title, result) in enumerate(zip(pending, results), 1):
+            if result["label"]:
+                out.write(json.dumps({"title": title, "label": result["label"],
+                                      "channel": result["channel"]}, ensure_ascii=False) + "\n")
                 out.flush()
             if i % 200 == 0:
                 print(f"  {i}/{len(pending)}  {(time.time() - start) / i:.2f} s/titular", flush=True)
@@ -169,18 +185,31 @@ def classify(headlines: dict[date, list[dict]]) -> None:
 
 # --- Analisis ------------------------------------------------------------
 
-def daily_score(articles: list[dict], labels: dict[str, str]) -> float | None:
-    """Puntaje agregado con la misma formula del programa."""
-    scored = []
-    for article in articles:
-        label = labels.get(article["title"])
-        if label:
-            value = SENTIMENT_VALUE_MAP[label]
-            scored.append({"title": article["title"], "source": "", "sentiment": label,
-                           "sentiment_score": float(value), "impact_level": _infer_impact_level(value)})
-    if len(scored) < 3:
-        return None
-    return aggregate_node({"scored_articles": scored})["aggregate_score"]
+def relevant(articles: list[dict], labels: dict[str, str], events: dict[str, str]) -> list[dict]:
+    """Los titulares que cuentan en la señal, con el formato de NewsCache.recent.
+
+    El archivo no da la hora, asi que todos tienen la misma antiguedad.
+    """
+    return [{"article_hash": a["title"], "event_id": events.get(a["title"]), "title": a["title"],
+             "source": "GNews", "sentiment": labels[a["title"]], "channel": "",
+             "sentiment_value": SENTIMENT_VALUE_MAP[labels[a["title"]]], "age_hours": 0.0}
+            for a in articles if labels.get(a["title"]) in SENTIMENT_VALUE_MAP]
+
+
+def group(headlines: dict[date, list[dict]]) -> None:
+    """Agrupa los titulares de cada dia que cuentan el mismo hecho, como hace el programa."""
+    labels, done = load_labels(), load_events()
+    with events_path().open("a") as out:
+        for day in sorted(set(headlines) - set(done)):
+            events = assign_events(relevant(headlines[day], labels, {}))
+            out.write(json.dumps({"day": str(day), "events": events}, ensure_ascii=False) + "\n")
+            out.flush()
+
+
+def daily_score(articles: list[dict], labels: dict[str, str], events: dict[str, str]) -> float | None:
+    """Puntaje del dia, con la misma funcion que usa el programa para la señal de 24 h."""
+    counted = relevant(articles, labels, events)
+    return rolling_signal(counted)["score"] if len(counted) >= 3 else None
 
 
 def pct(a: float | None, b: float | None) -> float | None:
@@ -213,7 +242,7 @@ def evaluate(pairs: list[tuple[float, float]]) -> str:
             f"direccion={100 * hits / n:.0f}% (azar {100 * chance:.0f} ±{margin:.0f})")
 
 
-def build_rows(days: list[date], headlines: dict, labels: dict, prices: dict) -> list[dict]:
+def build_rows(days: list[date], headlines: dict, labels: dict, events: dict, prices: dict) -> list[dict]:
     wti = prices["WTI"]
     etfs = {}
     for name in ("USO", "BNO"):
@@ -228,8 +257,9 @@ def build_rows(days: list[date], headlines: dict, labels: dict, prices: dict) ->
         now = price_at(wti, when)
         row = {
             "day": day,
-            "all": daily_score(articles, labels),
-            "events": daily_score([a for a in articles if not PRICE_REPORT.search(a["title"])], labels),
+            "all": daily_score(articles, labels, events.get(day, {})),
+            "events": daily_score([a for a in articles if not PRICE_REPORT.search(a["title"])],
+                                  labels, events.get(day, {})),
             "ANTES   WTI 24 h previas": pct(price_at(wti, when - timedelta(days=1)), now),
             "DESPUES WTI 4 h": pct(now, price_at(wti, when + timedelta(hours=4))),
             "DESPUES WTI 24 h": pct(now, price_at(wti, when + timedelta(days=1))),
@@ -291,8 +321,9 @@ def main() -> None:
             headlines = dict(zip(days, pool.map(fetch_headlines, days)))
         print(f"{sum(map(len, headlines.values()))} titulares de {len(days)} dias", flush=True)
         classify(headlines)
+        group(headlines)
 
-    report(build_rows(days, headlines, load_labels(), prices))
+    report(build_rows(days, headlines, load_labels(), load_events(), prices))
 
 
 if __name__ == "__main__":

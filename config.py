@@ -36,6 +36,10 @@ SENTIMENT_VALUE_MAP = {
     "bearish": -2,
 }
 
+# Via que indica el clasificador cuando la noticia no afecta al crudo. Esas noticias no
+# cuentan en la señal; un "neutral" con otra via ("el petroleo se mantiene") si cuenta.
+NO_EFFECT = "none"
+
 SUPPORTED_LANGUAGES = ("en", "es")
 
 # Señal acumulada: noticias que cuentan, y horas en que una noticia pierde la mitad de su peso.
