@@ -22,6 +22,7 @@ Ollama must be running locally with the model pulled:
 
 ```bash
 ollama pull qwen3.5:4b-q8_0
+ollama pull bge-m3              # groups articles about the same event
 ollama serve
 ```
 
@@ -37,7 +38,7 @@ Output is printed to stdout and written to `output.json`.
 ## Pipeline
 
 ```
-fetch → filter → dedup → summarize → score → aggregate
+fetch → filter → dedup → summarize → score → group → aggregate
                    ↓
           (no new articles) → end
 ```
@@ -51,6 +52,7 @@ fetch → filter → dedup → summarize → score → aggregate
 | dedup | nodes/dedup.py | Drops articles already analyzed and repeated headlines |
 | summarize | nodes/summarizer.py | LLM summary, only for long articles |
 | score | nodes/scorer.py | LLM sentiment (effect on crude price) + reason per article |
+| group | nodes/grouper.py | Joins articles about the same event, across runs and languages |
 | aggregate | nodes/aggregator.py | Weighted average → final signal |
 
 ## Configuration
@@ -74,9 +76,14 @@ Edit `feeds.py` to add/remove RSS sources.
 
 The main signal uses every article published in the last 24 h, whichever run analyzed it, so
 one new article does not decide the result and a run with nothing new still shows a signal.
-An article loses half its weight every 12 h. Both values, and the number of articles below
-which the report warns that the signal is unstable, are in `config.py`. The signal of the
-current run alone is shown as `This run only`.
+Each event counts once, however many outlets report it, and loses half its weight every 12 h
+after its newest article. These values, and the number of events below which the report warns
+that the signal is unstable, are in `config.py`. The signal of the
+current run alone, where every article counts, is shown as `This run only`.
+
+`bge-m3` proposes similar headlines and the main model decides whether they are the same
+event. On 112 hand-labeled pairs from July 2026 it joined 30 of 40 correctly and 6 wrongly, so
+some repeats remain. If `bge-m3` is missing, the report continues without grouping.
 
 ## Expected move
 

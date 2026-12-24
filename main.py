@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import requests
 
-from config import OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_MIN_ARTICLES, ROLLING_WINDOW_HOURS
+from config import OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS
 from graph import build_graph
 from market import current_volatility
 from news_cache import NewsCache
@@ -35,8 +35,8 @@ def check_model() -> str | None:
 def print_rolling(rolling: dict) -> None:
     print(f"\nSIGNAL, LAST {ROLLING_WINDOW_HOURS} H    : {rolling['signal'].upper()}")
     print(f"Score             : {rolling['score']:+.2f}  (-2 bearish / +2 bullish)")
-    few = "  <- few articles, the signal is unstable" if rolling["articles"] < ROLLING_MIN_ARTICLES else ""
-    print(f"Articles          : {rolling['articles']}{few}")
+    few = "  <- few events, the signal is unstable" if rolling["events"] < ROLLING_MIN_EVENTS else ""
+    print(f"Events            : {rolling['events']}, from {rolling['articles']} articles{few}")
     if rolling["drivers"]:
         print("Main drivers:")
         for driver in rolling["drivers"]:
@@ -144,6 +144,7 @@ def main() -> None:
         signal_24h=rolling["signal"],
         score_24h=rolling["score"],
         articles_24h=rolling["articles"],
+        events_24h=rolling["events"],
     )
     cache.close()
     logger.info("run recorded in run_history")

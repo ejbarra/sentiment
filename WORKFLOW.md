@@ -155,6 +155,18 @@ LLM).
 
 ---
 
+## 5b. Nodo `group` (`nodes/grouper.py`)
+
+**Entrada:** las noticias de las últimas 24 horas en `analyzed_news`. **Salida:** su `event_id`.
+
+1. `bge-m3` convierte cada titular en un vector. Las noticias con similitud de al menos
+   `EVENT_CANDIDATE_SIMILARITY` son solo candidatas: textos parecidos pueden contar hechos opuestos.
+2. El modelo principal decide si es el mismo hecho, comparando con la primera noticia de cada uno
+   (hasta 3 candidatos). Nunca se unen noticias de dirección opuesta.
+3. Si algo falla, las noticias quedan sin agrupar, cuentan por separado y la próxima corrida lo reintenta.
+
+---
+
 ## 6. Nodo `aggregate` (`nodes/aggregator.py`)
 
 **Entrada:** `scored_articles`. **Salida:** `aggregate_signal`, `aggregate_score`, `top_drivers`.
@@ -178,10 +190,10 @@ Al volver de `graph.invoke()` con el `final_state` completo, `market.py` agrega
 siguiente. Si Yahoo Finance no responde queda en `None` y el reporte sigue.
 
 También agrega `rolling`, la **señal de 24 horas**: `NewsCache.recent()` lee de `analyzed_news` todo
-lo publicado en las últimas `ROLLING_WINDOW_HOURS` horas y `rolling_signal()` lo promedia con la
-misma fórmula de cada corrida, reduciendo el peso a la mitad cada `ROLLING_HALF_LIFE_HOURS` horas.
+lo publicado en las últimas `ROLLING_WINDOW_HOURS` horas y `rolling_signal()` lo promedia contando
+**cada hecho una vez**, y reduce el peso a la mitad cada `ROLLING_HALF_LIFE_HOURS` horas.
 Es la señal principal del reporte y se guarda en `run_history` (`signal_24h`, `score_24h`,
-`articles_24h`). Después:
+`articles_24h`, `events_24h`). Después:
 
 1. `print_report()` imprime en consola el resumen legible (timestamp, conteos, señal, score,
    desglose por idioma/feed/sentimiento, drivers y el detalle de cada artículo puntuado).
