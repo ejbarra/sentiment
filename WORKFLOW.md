@@ -159,6 +159,12 @@ LLM).
    cachea, así que la próxima corrida lo reintenta. Un fallo nunca se convierte en `neutral`.
 4. La etiqueta se convierte en valor (`SENTIMENT_VALUE_MAP`, -2 a +2) y en `impact_level` (`high` si
    |valor|=2, `medium` si 1, `low` si neutral), y se guarda en `analyzed_news`.
+5. **Comprobación del signo** (`nodes/sign_check.py`), dentro de `score_article`: si la etiqueta tiene
+   dirección y es de oferta o de precio, una segunda pregunta más simple pide solo si hay más o menos
+   crudo disponible, o si el precio sube o baja. Si contradice el signo, la noticia queda con
+   `channel == "unclear"` y no cuenta. No se corrige el signo con la segunda respuesta: en titulares
+   nuevos no mejoró el resultado. Si la comprobación falla, se conserva la etiqueta. Las noticias de
+   demanda no se comprueban, porque ahí la segunda pregunta se equivoca más.
 
 > `main.py` comprueba antes de empezar que Ollama responde y que el modelo está instalado; si no,
 > termina con un mensaje y no registra la corrida.
@@ -193,7 +199,8 @@ Prepara `reading`, el texto que se lee en el reporte. No influye en el sentimien
 No es un nodo del grafo: `main.py` llama a `split_signals()` al terminar, con todas las noticias de
 las últimas 24 horas que devuelve `NewsCache.recent()`, sean de esta corrida o de otra.
 
-- Descarta las noticias sin efecto en el crudo (`channel == "none"`) y las cuenta en `ignored`.
+- Descarta las noticias sin efecto en el crudo (`channel == "none"`) y las de dirección dudosa
+  (`"unclear"`), y las cuenta en `no_effect` y `unclear`.
 - `tells_price()` (`nodes/price_news.py`) reparte el resto: `facts` (hechos de oferta y demanda) y
   `price` (titulares que cuentan el precio).
 - `rolling_signal()` promedia cada grupo contando **cada hecho una vez**, con más peso cuanto más

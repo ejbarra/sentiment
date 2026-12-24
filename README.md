@@ -52,7 +52,7 @@ fetch → filter → dedup → summarize → score → read → group
 | filter | nodes/filter.py | Two-layer wordlist filter with scoring |
 | dedup | nodes/dedup.py | Drops articles already analyzed and repeated headlines |
 | summarize | nodes/summarizer.py | LLM summary, only for long articles |
-| score | nodes/scorer.py | LLM sentiment (effect on crude price) + reason per article |
+| score | nodes/scorer.py | LLM sentiment (effect on crude price) + reason per article; `nodes/sign_check.py` double-checks the direction |
 | read | nodes/reader.py | Text to read in the report: summary of the original article |
 | group | nodes/grouper.py | Joins articles about the same event, across runs and languages |
 
@@ -124,6 +124,12 @@ that the signal is unstable, are in `config.py`.
 Articles with no effect on crude (gas, gold, company news...) are listed in the report but do
 not count: as "neutral" they would pull the signal toward zero depending on how many there were
 that day. A real neutral, such as "exports continue despite the attack", does count.
+
+The model sometimes reasons that risk falls and still answers "bullish". A second, simpler question
+(more or less crude available? price up or down?) catches most of these. When the two answers are
+opposite, the article is shown as `DIRECTION UNCLEAR, NOT COUNTED`. On 156 new hand-labeled
+headlines this left 1 reversed sign instead of 4 and dropped no correct one; on an earlier set of
+114, 2 instead of 6, dropping 4 correct ones.
 
 `bge-m3` proposes similar headlines and the main model decides whether they are the same
 event. On 112 hand-labeled pairs from July 2026 it joined 28 of 40 correctly and 2 wrongly, so

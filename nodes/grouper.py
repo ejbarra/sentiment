@@ -7,7 +7,7 @@ import requests
 from config import (
     EMBED_MODEL,
     EVENT_CANDIDATE_SIMILARITY,
-    NO_EFFECT,
+    NOT_COUNTED,
     OLLAMA_BASE_URL,
     OLLAMA_MODEL,
     OLLAMA_NUM_CTX,
@@ -122,8 +122,8 @@ def group_node(state: PipelineState) -> PipelineState:
     cache = NewsCache()
     try:
         recent = cache.recent(datetime.now(timezone.utc), ROLLING_WINDOW_HOURS)
-        # Las que no afectan al crudo no cuentan en la señal: no hace falta agruparlas.
-        recent = [a for a in recent if a["channel"] != NO_EFFECT]
+        # Las que no cuentan en la señal no hace falta agruparlas.
+        recent = [a for a in recent if a["channel"] not in NOT_COUNTED]
         assigned = assign_events(recent)
         cache.set_events(assigned)
         logger.info("group_node articles=%d assigned=%d", len(recent), len(assigned))

@@ -47,6 +47,9 @@ SENTIMENT_VALUE_MAP = {
 # Via que indica el clasificador cuando la noticia no afecta al crudo. Esas noticias no
 # cuentan en la señal; un "neutral" con otra via ("el petroleo se mantiene") si cuenta.
 NO_EFFECT = "none"
+# El modelo se contradijo sobre si el precio sube o baja (ver nodes/sign_check.py).
+UNCLEAR = "unclear"
+NOT_COUNTED = (NO_EFFECT, UNCLEAR)
 
 SUPPORTED_LANGUAGES = ("en", "es")
 
