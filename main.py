@@ -2,13 +2,15 @@ import json
 import logging
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 
 import requests
 
-from config import OLLAMA_BASE_URL, OLLAMA_MODEL
+from config import OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_MIN_ARTICLES, ROLLING_WINDOW_HOURS
 from graph import build_graph
 from market import current_volatility
 from news_cache import NewsCache
+from nodes.aggregator import rolling_signal
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,6 +30,17 @@ def check_model() -> str | None:
     if not resp.ok:
         return f"El modelo {OLLAMA_MODEL} no esta instalado. Instalalo con: ollama pull {OLLAMA_MODEL}"
     return None
+
+
+def print_rolling(rolling: dict) -> None:
+    print(f"\nSIGNAL, LAST {ROLLING_WINDOW_HOURS} H    : {rolling['signal'].upper()}")
+    print(f"Score             : {rolling['score']:+.2f}  (-2 bearish / +2 bullish)")
+    few = "  <- few articles, the signal is unstable" if rolling["articles"] < ROLLING_MIN_ARTICLES else ""
+    print(f"Articles          : {rolling['articles']}{few}")
+    if rolling["drivers"]:
+        print("Main drivers:")
+        for driver in rolling["drivers"]:
+            print(f"  {driver}")
 
 
 def print_volatility(volatility: dict | None) -> None:
@@ -62,12 +75,13 @@ def print_report(state: dict) -> None:
         print(f"FAILED            : {failed}  (excluded from the signal; will be retried next run)")
     if not scored:
         reason = "the model failed on every article" if failed else "no new articles since the last run"
-        print(f"Signal            : NO DATA ({reason})")
+        print(f"This run only     : NO DATA ({reason})")
+        print_rolling(state["rolling"])
         print_volatility(state.get("market_volatility"))
         print(sep)
         return
-    print(f"Signal            : {state.get('aggregate_signal', '').upper()}")
-    print(f"Score             : {state.get('aggregate_score', 0.0):+.4f}  (-2 bearish / +2 bullish)")
+    print(f"This run only     : {state.get('aggregate_signal', '').upper()} ({state.get('aggregate_score', 0.0):+.2f})")
+    print_rolling(state["rolling"])
     print_volatility(state.get("market_volatility"))
 
     if scored:
@@ -80,12 +94,6 @@ def print_report(state: dict) -> None:
         print(f"\nFeeds with articles:")
         for feed, cnt in feed_counts.most_common():
             print(f"  {feed}: {cnt}")
-
-    drivers = state.get("top_drivers", [])
-    if drivers:
-        print(f"\nTop drivers ({len(drivers)}):")
-        for d in drivers:
-            print(f"  {d}")
 
     if scored:
         print(f"\nAll scored articles ({len(scored)}):")
@@ -110,13 +118,15 @@ def main() -> None:
     logger.info("running pipeline")
     final_state = graph.invoke({})
     final_state["market_volatility"] = current_volatility()
+    cache = NewsCache()
+    now = datetime.now(timezone.utc)
+    rolling = final_state["rolling"] = rolling_signal(cache.recent(now, ROLLING_WINDOW_HOURS))
 
     print_report(final_state)
 
     scored = final_state.get("scored_articles", [])
     sentiment_breakdown = dict(Counter(a.get("sentiment", "?") for a in scored))
 
-    cache = NewsCache()
     cache.record_run(
         run_timestamp=final_state.get("run_timestamp", ""),
         aggregate_signal=final_state.get("aggregate_signal", ""),
@@ -131,6 +141,9 @@ def main() -> None:
         top_drivers=final_state.get("top_drivers", []),
         model=OLLAMA_MODEL,
         failed_count=final_state.get("failed_count", 0),
+        signal_24h=rolling["signal"],
+        score_24h=rolling["score"],
+        articles_24h=rolling["articles"],
     )
     cache.close()
     logger.info("run recorded in run_history")

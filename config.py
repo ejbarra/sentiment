@@ -36,5 +36,11 @@ SENTIMENT_VALUE_MAP = {
 
 SUPPORTED_LANGUAGES = ("en", "es")
 
+# Señal acumulada: noticias que cuentan, y horas en que una noticia pierde la mitad de su peso.
+ROLLING_WINDOW_HOURS = 24
+ROLLING_HALF_LIFE_HOURS = 12
+# Con menos noticias la señal cambia mucho segun cuales toquen (unos 0.5 puntos con 5).
+ROLLING_MIN_ARTICLES = 8
+
 FEED_RETRY_MAX_FAILURES = 3
 FEED_RETRY_COOLDOWN_HOURS = 6

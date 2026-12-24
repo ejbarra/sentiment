@@ -1,6 +1,6 @@
 import logging
 
-from config import SENTIMENT_VALUE_MAP
+from config import ROLLING_HALF_LIFE_HOURS
 from state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -18,6 +18,28 @@ def _aggregate_to_signal(score: float) -> str:
     elif score < -0.5:
         return "medium bearish"
     return "neutral"
+
+
+def rolling_signal(articles: list[dict]) -> dict:
+    """Señal de todas las noticias recientes (ver NewsCache.recent), sin importar en que
+    corrida se analizaron. Misma formula que la de cada corrida, pero el peso se reduce a
+    la mitad cada ROLLING_HALF_LIFE_HOURS horas de antiguedad."""
+    if not articles:
+        return {"signal": "no data", "score": 0.0, "articles": 0, "drivers": []}
+
+    weighted = []
+    for article in articles:
+        value = article["sentiment_value"]
+        impact = {2: "high", 1: "medium", 0: "low"}[abs(value)]
+        weight = IMPACT_WEIGHT[impact] * 0.5 ** (article["age_hours"] / ROLLING_HALF_LIFE_HOURS)
+        weighted.append((weight, value, article))
+    score = round(sum(w * v for w, v, _ in weighted) / sum(w for w, _, _ in weighted), 4)
+
+    # Lo que mas empuja la señal: impacto y actualidad a la vez.
+    weighted.sort(key=lambda item: item[0] * abs(item[1]), reverse=True)
+    drivers = [f"[{a['sentiment'].upper()}] {a['title'][:80]} ({a['source']}, {a['age_hours']:.0f}h ago)"
+               for _, value, a in weighted[:5] if value]
+    return {"signal": _aggregate_to_signal(score), "score": score, "articles": len(articles), "drivers": drivers}
 
 
 def aggregate_node(state: PipelineState) -> PipelineState:

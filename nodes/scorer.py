@@ -148,7 +148,8 @@ def score_node(state: PipelineState) -> PipelineState:
         article["impact_level"] = _infer_impact_level(value)
         article["impact_reason"] = result["reason"]
 
-        cache.store(article["article_hash"], title, article.get("source", ""), label, value)
+        cache.store(article["article_hash"], title, article.get("source", ""), label, value,
+                    article.get("published", ""))
         scored.append(article)
         latencies.append(result["latency_ms"])
         logger.info(

@@ -541,11 +541,12 @@ class TestRunHistory:
             cache = NewsCache(db)
             cache.close()
         cache = NewsCache(db)
-        cache.record_run("new", "bullish", 1.0, 1, 1, 0, 0, 0, 0, {}, [], "m", 2)
+        cache.record_run("new", "bullish", 1.0, 1, 1, 0, 0, 0, 0, {}, [], "m", 2, "neutral", 0.1, 9)
         cache.close()
         rows = sqlite3.connect(db).execute(
-            "SELECT run_timestamp, model, failed_count FROM run_history ORDER BY id").fetchall()
-        assert rows == [("old", None, None), ("new", "m", 2)]
+            "SELECT run_timestamp, model, failed_count, signal_24h, articles_24h FROM run_history ORDER BY id"
+        ).fetchall()
+        assert rows == [("old", None, None, None, None), ("new", "m", 2, "neutral", 9)]
 
 
 if __name__ == "__main__":

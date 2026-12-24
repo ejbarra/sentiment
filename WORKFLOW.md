@@ -118,8 +118,8 @@ Por cada artículo, se aplican tres filtros en orden (cualquiera que falle desca
      (`discarded_count`).
 
 **Duplicados** (`nodes/dedup.py`): antes de usar el LLM se quitan los artículos ya guardados en
-`analyzed_news` (hash de título + URL) y los titulares casi iguales dentro de la misma corrida
-(`TITLE_SIMILARITY`).
+`analyzed_news` (hash de título + URL) y los titulares casi iguales (`TITLE_SIMILARITY`) de la misma
+corrida o de las últimas 24 horas.
 
 **Nodo condicional** (`graph.py: _has_articles`): si `filtered_articles` queda vacío, el grafo
 salta directo a `END` sin pasar por `summarize/score/aggregate` (evita llamadas innecesarias al
@@ -175,7 +175,13 @@ LLM).
 
 Al volver de `graph.invoke()` con el `final_state` completo, `market.py` agrega
 `market_volatility`: el último cierre del índice OVX y el rango esperado de USO en la sesión
-siguiente. Si Yahoo Finance no responde queda en `None` y el reporte sigue. Después:
+siguiente. Si Yahoo Finance no responde queda en `None` y el reporte sigue.
+
+También agrega `rolling`, la **señal de 24 horas**: `NewsCache.recent()` lee de `analyzed_news` todo
+lo publicado en las últimas `ROLLING_WINDOW_HOURS` horas y `rolling_signal()` lo promedia con la
+misma fórmula de cada corrida, reduciendo el peso a la mitad cada `ROLLING_HALF_LIFE_HOURS` horas.
+Es la señal principal del reporte y se guarda en `run_history` (`signal_24h`, `score_24h`,
+`articles_24h`). Después:
 
 1. `print_report()` imprime en consola el resumen legible (timestamp, conteos, señal, score,
    desglose por idioma/feed/sentimiento, drivers y el detalle de cada artículo puntuado).
