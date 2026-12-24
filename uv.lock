@@ -903,6 +903,7 @@ dependencies = [
     { name = "langdetect" },
     { name = "langgraph" },
     { name = "matplotlib" },
+    { name = "numpy" },
     { name = "requests" },
 ]
 
@@ -917,6 +918,7 @@ requires-dist = [
     { name = "langdetect", specifier = ">=1.0.9" },
     { name = "langgraph", specifier = ">=1.3.6,<2" },
     { name = "matplotlib", specifier = ">=3.11.2,<4" },
+    { name = "numpy", specifier = ">=2.5.5" },
     { name = "requests", specifier = ">=2.34.2,<3" },
 ]
 
