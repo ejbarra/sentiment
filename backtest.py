@@ -27,7 +27,7 @@ from pathlib import Path
 import feedparser
 import requests
 
-from config import NO_EFFECT, OLLAMA_MODEL, SENTIMENT_VALUE_MAP
+from config import NO_EFFECT, NOT_COUNTED, OLLAMA_MODEL, SENTIMENT_VALUE_MAP
 from nodes.aggregator import rolling_signal
 from nodes.dedup import _same_story, _title_words
 from nodes.fetcher import _published_iso
@@ -35,6 +35,7 @@ from nodes.filter import _score_article
 from nodes.grouper import assign_events
 from nodes.price_news import tells_price
 from nodes.scorer import SYSTEM_PROMPT, score_article
+from nodes.sign_check import PRICE_PROMPT, SUPPLY_PROMPT
 
 DATA = Path(__file__).parent / "backtest_data"
 DECISION_HOUR_UTC = 13  # antes de abrir la bolsa de Nueva York
@@ -132,16 +133,16 @@ def fetch_headlines(day: date) -> list[dict]:
 
 
 def labels_path() -> Path:
-    prompt_id = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:8]
+    prompt_id = hashlib.sha256((SYSTEM_PROMPT + SUPPLY_PROMPT + PRICE_PROMPT).encode()).hexdigest()[:8]
     return DATA / f"labels_{re.sub(r'[^a-zA-Z0-9.]+', '-', OLLAMA_MODEL)}_{prompt_id}.jsonl"
 
 
 def load_labels() -> dict[str, str]:
-    """{titular: etiqueta}, con NO_EFFECT para los que no afectan al crudo."""
+    """{titular: etiqueta}, con NO_EFFECT para los que no cuentan en la señal."""
     path = labels_path()
     if not path.exists():
         return {}
-    return {r["title"]: NO_EFFECT if r.get("channel") == NO_EFFECT else r["label"]
+    return {r["title"]: NO_EFFECT if r.get("channel") in NOT_COUNTED else r["label"]
             for r in map(json.loads, path.read_text().splitlines())}
 
 

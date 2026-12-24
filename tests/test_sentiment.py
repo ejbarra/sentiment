@@ -407,23 +407,24 @@ def _mock_response(label: str) -> MagicMock:
     return mock_resp
 
 
+@patch("nodes.scorer.sign_is_doubtful", return_value=False)
 @patch("nodes.scorer.requests.post")
 class TestScoreArticle:
-    def test_valid_label(self, mock_post):
+    def test_valid_label(self, mock_post, _):
         mock_post.return_value = _mock_response("bullish")
         result = score_article("OPEC cuts", "Production reduced")
         assert (result["label"], result["reason"], result["retry_used"]) == ("bullish", "why", False)
 
-    def test_empty_triggers_retry(self, mock_post):
+    def test_empty_triggers_retry(self, mock_post, _):
         mock_post.side_effect = [_mock_response(""), _mock_response("medium bearish")]
         result = score_article("Oil drops", "Prices fall")
         assert (result["label"], result["retry_used"]) == ("medium bearish", True)
 
-    def test_two_failures_give_no_label(self, mock_post):
+    def test_two_failures_give_no_label(self, mock_post, _):
         mock_post.side_effect = [_mock_response(""), _mock_response("")]
         assert score_article("Mystery news", "Unclear impact")["label"] is None
 
-    def test_request_errors_give_no_label(self, mock_post):
+    def test_request_errors_give_no_label(self, mock_post, _):
         import requests as req_lib
         mock_post.side_effect = req_lib.exceptions.Timeout()
         result = score_article("Slow news", "Takes too long")

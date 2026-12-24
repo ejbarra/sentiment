@@ -1,4 +1,4 @@
-from config import NO_EFFECT, ROLLING_HALF_LIFE_HOURS
+from config import NO_EFFECT, NOT_COUNTED, ROLLING_HALF_LIFE_HOURS, UNCLEAR
 from nodes.price_news import tells_price
 
 
@@ -54,9 +54,10 @@ def rolling_signal(articles: list[dict]) -> dict:
 
 def split_signals(articles: list[dict]) -> dict:
     """Dos lecturas de las mismas noticias: lo que pasa con el crudo y lo que hizo su precio."""
-    counted = [a for a in articles if a["channel"] != NO_EFFECT]
+    counted = [a for a in articles if a["channel"] not in NOT_COUNTED]
     return {
         "facts": rolling_signal([a for a in counted if not tells_price(a["title"], a["channel"])]),
         "price": rolling_signal([a for a in counted if tells_price(a["title"], a["channel"])]),
-        "ignored": len(articles) - len(counted),
+        "no_effect": sum(a["channel"] == NO_EFFECT for a in articles),
+        "unclear": sum(a["channel"] == UNCLEAR for a in articles),
     }

@@ -14,9 +14,11 @@ from config import (
     OLLAMA_TIMEOUT,
     OLLAMA_TOP_P,
     SENTIMENT_VALUE_MAP,
+    UNCLEAR,
     VALID_SENTIMENTS,
 )
 from news_cache import NewsCache
+from nodes.sign_check import sign_is_doubtful
 from state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -128,10 +130,14 @@ def score_article(title: str, body: str) -> dict:
             continue
         parsed = parse_response(content)
         if parsed:
+            label, reason, channel = parsed
+            if sign_is_doubtful(title, SENTIMENT_VALUE_MAP[label], channel):
+                logger.info("sign_doubtful label=%s title=%s", label, title[:60])
+                label, reason, channel = "neutral", f"first read as {label}: {reason}", UNCLEAR
             return {
-                "label": parsed[0],
-                "reason": parsed[1],
-                "channel": parsed[2],
+                "label": label,
+                "reason": reason,
+                "channel": channel,
                 "latency_ms": (time.time() - start) * 1000,
                 "retry_used": attempt > 0,
                 "error": "",

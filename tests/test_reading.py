@@ -88,6 +88,11 @@ class TestReport:
         assert "END" in out and "FINISH" in out and "2h ago" in out
         assert max(map(len, out.splitlines())) <= report.MAX_WIDTH
 
+    def test_unclear_direction_is_shown_as_such(self, capsys):
+        report.print_articles([article("Hormuz reopens", 0, "unclear")], "")
+        out = capsys.readouterr().out
+        assert "DIRECTION UNCLEAR, NOT COUNTED" in out and "BEARISH" not in out
+
     def test_control_characters_do_not_reach_the_terminal(self, capsys):
         report.print_articles([article("Oil \x1b[2J\x07falls", reading="a\x1b]0;x\x07b")], "")
         out = capsys.readouterr().out

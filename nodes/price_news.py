@@ -26,7 +26,8 @@ _MOVE = (
 _HEADLINE = re.compile(
     rf"{_CRUDE}.{{0,45}}?(?:{_MOVE}|\$\s?\d)"            # Brent slips, WTI near $80
     rf"|\b(?:prices? of|precios? del?) .{{0,12}}{_CRUDE}"  # precio del petroleo
-    rf"|\b(?:higher|lower|pushes?|lifts?|sends?|sending) {_CRUDE}",
+    rf"|\b(?:higher|lower|pushes?|lifts?|sends?|sending) {_CRUDE}"
+    rf"|{_CRUDE} (?:is |are )?(?:up|down)\b",              # oil down on Hormuz talks
     re.I,
 )
 

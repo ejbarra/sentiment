@@ -51,7 +51,7 @@ def test_no_articles_is_no_data():
 
 def test_news_without_effect_on_crude_does_not_dilute_the_signal():
     signals = split_signals([article(-2)] * 2 + [article(0, channel="none")] * 20)
-    assert (signals["facts"]["score"], signals["facts"]["articles"], signals["ignored"]) == (-2.0, 2, 20)
+    assert (signals["facts"]["score"], signals["facts"]["articles"], signals["no_effect"]) == (-2.0, 2, 20)
     assert split_signals([article(0, channel="none")])["facts"]["signal"] == "no data"
 
 
@@ -67,6 +67,7 @@ def test_facts_and_price_are_separate():
     ("Brent slips below $90 - Reuters", True), ("WTI near $80", True),
     ("Trump eases Iran tensions, sending oil prices down 3%", True),
     ("El precio del petróleo baja un 1,22%", True), ("El Brent cae un 3%", True),
+    ("Oil down on Strait of Hormuz traffic talks", True),
     ("WTI Crude Stocks Rise 800,000 Barrels", False), ("U.S. crude oil exports surge to record", False),
     ("Russian oil output edges down 0.7%", False), ("Oil tanker hit in Hormuz", False),
     ("Houthis attack two Saudi refineries", False), ("OPEC+ to raise oil output in September", False),
@@ -132,3 +133,7 @@ def test_report_shows_both_readings_when_the_run_has_nothing_new(capsys):
 def test_report_from_an_older_version_does_not_crash(capsys):
     print_report({"rolling": {"signal": "neutral"}})
     assert "older version" in capsys.readouterr().out
+    signals = split_signals([article(2)])
+    del signals["unclear"], signals["no_effect"]
+    print_report({"signals": signals})
+    assert "Not counted" not in capsys.readouterr().out

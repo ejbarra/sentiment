@@ -7,7 +7,7 @@ import textwrap
 from collections import Counter
 from datetime import datetime
 
-from config import NO_EFFECT, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS
+from config import NO_EFFECT, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS, UNCLEAR
 from nodes.price_news import tells_price
 
 MAX_WIDTH = 100  # lineas mas largas cansan al leer
@@ -88,7 +88,11 @@ def print_article(number: int, article: dict, now: str) -> None:
     title, outlet = _title_and_outlet(article)
     counted = article.get("channel") != NO_EFFECT
     print("\n" + paint(_wrap(title, f"{number:3}. "), "bold"))
-    label = paint(article["sentiment"].upper(), signal_color(article["sentiment"]), "bold") + " · " if counted else ""
+    label = ""
+    if article.get("channel") == UNCLEAR:
+        label = paint("DIRECTION UNCLEAR, NOT COUNTED", "yellow", "bold") + " · "
+    elif counted:
+        label = paint(article["sentiment"].upper(), signal_color(article["sentiment"]), "bold") + " · "
     print(f"{INDENT}{label}{paint(_clean(outlet) + _age(article, now), 'dim')}")
     if text := reading_text(article):
         print(_wrap(text))
@@ -152,6 +156,9 @@ def print_signals(state: dict) -> None:
     facts, price = signals["facts"], signals["price"]
     print_facts(facts)
     print_price(state.get("market_price"), price)
+    if "unclear" in signals:  # falta en los reportes guardados por versiones anteriores
+        print(f"\nNot counted       : {signals['no_effect']} articles with no effect on crude,"
+              f" {signals['unclear']} whose direction is unclear")
     if facts["score"] * price["score"] < 0 and min(abs(facts["score"]), abs(price["score"])) > 0.5:
         print("\n" + _wrap("Events and price point in opposite directions. The cause of the move may appear only in"
                            " the price headlines: read both.", "", ""))
