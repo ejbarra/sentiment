@@ -50,6 +50,10 @@ def _score_article(text: str) -> tuple[float, list[str]]:
     return best_score, matched
 
 
+def names_oil(text: str) -> bool:
+    return _score_article(text)[0] == OIL_DIRECT["weight"]
+
+
 def _is_within_age_limit(published: str, max_hours: int) -> bool:
     if not published:
         return True

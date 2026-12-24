@@ -1,24 +1,35 @@
+import argparse
 import json
 import logging
+import signal
 import sys
+import webbrowser
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 
 import requests
 
-from config import NO_EFFECT, OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS
+from config import OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_WINDOW_HOURS
 from graph import build_graph
 from market import current_volatility
 from news_cache import NewsCache
 from nodes.aggregator import rolling_signal
+from report import ordered, print_report
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-    stream=sys.stdout,
-)
+OUTPUT = Path("output.json")
+LOG = Path("last_run.log")
+
 logger = logging.getLogger("main")
+
+
+def setup_logging() -> None:
+    """El detalle va a LOG; en la terminal solo los avisos, para que se pueda leer el reporte."""
+    screen = logging.StreamHandler(sys.stdout)
+    screen.setLevel(logging.WARNING)
+    detail = logging.FileHandler(LOG, mode="w", encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+                        datefmt="%H:%M:%S", handlers=[screen, detail])
 
 
 def check_model() -> str | None:
@@ -32,93 +43,57 @@ def check_model() -> str | None:
     return None
 
 
-def print_rolling(rolling: dict) -> None:
-    print(f"\nSIGNAL, LAST {ROLLING_WINDOW_HOURS} H    : {rolling['signal'].upper()}")
-    print(f"Score             : {rolling['score']:+.2f}  (-2 bearish / +2 bullish)")
-    few = "  <- few events, the signal is unstable" if rolling["events"] < ROLLING_MIN_EVENTS else ""
-    print(f"Events            : {rolling['events']}, from {rolling['articles']} articles{few}")
-    print(f"Left out          : {rolling['ignored']} articles with no effect on crude")
-    if rolling["drivers"]:
-        print("Main drivers:")
-        for driver in rolling["drivers"]:
-            print(f"  {driver}")
+def load_last_run() -> dict:
+    try:
+        return json.loads(OUTPUT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sys.exit("No hay una corrida guardada. Ejecuta primero: uv run main.py")
 
 
-def print_volatility(volatility: dict | None) -> None:
-    print("\nExpected move (OVX index, says how much, not which way):")
-    if not volatility:
-        print("  not available (could not get market data)")
-        return
-    v = volatility
-    print(f"  OVX {v['ovx']} at the {v['ovx_date']} close, higher than {v['ovx_percentile']}% of the last year")
-    print(f"  USO high-low range, next session: typically {v['typical_range_pct']}%,"
-          f" 1 day in 10 above {v['high_range_pct']}%")
-    print(f"  (from the {v['similar_days']} days with the most similar OVX)")
+def open_article(number: int) -> None:
+    """Abre en el navegador un articulo de la ultima corrida, por su numero en el reporte."""
+    articles = ordered(load_last_run().get("scored_articles", []))
+    if not 1 <= number <= len(articles):
+        sys.exit(f"La ultima corrida tiene {len(articles)} articulos; no existe el {number}.")
+    url = articles[number - 1].get("url", "")
+    if not url.startswith(("http://", "https://")):
+        sys.exit("Ese articulo no tiene un enlace valido.")
+    webbrowser.open(url)
 
 
-def print_report(state: dict) -> None:
-    sep = "-" * 60
-    print(f"\n{sep}")
-    print(f"OIL SENTIMENT REPORT  ({OLLAMA_MODEL})")
-    print(sep)
-    print(f"Timestamp         : {state.get('run_timestamp', '')}")
-    print(f"Raw articles      : {len(state.get('raw_articles', []))}")
-    print(f"Discarded         : {state.get('discarded_count', 0)}")
-    print(f"Expired (>24h)    : {state.get('expired_count', 0)}")
-    print(f"Lang discarded    : {state.get('language_discarded_count', 0)}")
-    print(f"Duplicates        : {state.get('duplicate_count', 0)}")
-
-    scored = state.get("scored_articles", [])
-
-    failed = state.get("failed_count", 0)
-    print(f"Analyzed          : {len(scored)}")
-    if failed:
-        print(f"FAILED            : {failed}  (excluded from the signal; will be retried next run)")
-    if not scored:
-        reason = "the model failed on every article" if failed else "no new articles since the last run"
-        print(f"This run only     : NO DATA ({reason})")
-        print_rolling(state["rolling"])
-        print_volatility(state.get("market_volatility"))
-        print(sep)
-        return
-    print(f"This run only     : {state.get('aggregate_signal', '').upper()} ({state.get('aggregate_score', 0.0):+.2f})")
-    print_rolling(state["rolling"])
-    print_volatility(state.get("market_volatility"))
-
-    if scored:
-        lang_counts = Counter(a.get("idioma_detectado", "?") for a in scored)
-        feed_counts = Counter(a.get("source", "?") for a in scored)
-        sent_counts = Counter(a.get("sentiment", "?") for a in scored)
-
-        print(f"\nLanguages: {dict(lang_counts)}")
-        print(f"Sentiments: {dict(sent_counts)}")
-        print(f"\nFeeds with articles:")
-        for feed, cnt in feed_counts.most_common():
-            print(f"  {feed}: {cnt}")
-
-    if scored:
-        print(f"\nAll scored articles ({len(scored)}):")
-        for a in scored:
-            lang = a.get("idioma_detectado", "?")
-            print(
-                f"  [{lang:2s}] [{a['sentiment'].upper():16s}] {a['sentiment_score']:+.2f}"
-                f" [{a['impact_level'].upper():6s}] {a['title'][:60]}"
-            )
-            effect = "no effect on crude, not counted: " if a.get("channel") == NO_EFFECT else ""
-            print(f"         {effect}{a['impact_reason']}")
-    print(sep)
+def run_pipeline() -> dict:
+    """Ejecuta el grafo y avisa en que va: el detalle queda en LOG."""
+    state: dict = {}
+    print("Reading the feeds...", flush=True)
+    for step in build_graph().stream({}, stream_mode="updates"):
+        node, state = next(iter(step.items()))
+        if node == "dedup" and state["filtered_articles"]:
+            print(f"Classifying {len(state['filtered_articles'])} new articles...", flush=True)
+        elif node == "score":
+            print("Reading the original articles...", flush=True)
+        elif node == "read":
+            print("Grouping news of the same event...", flush=True)
+    return state
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Sentimiento de las noticias sobre el precio del crudo")
+    parser.add_argument("--last", action="store_true", help="vuelve a mostrar el reporte de la ultima corrida")
+    parser.add_argument("--open", type=int, metavar="N", help="abre en el navegador el articulo N de la ultima corrida")
+    args = parser.parse_args()
+    if args.open is not None:
+        return open_article(args.open)
+    if args.last:
+        if hasattr(signal, "SIGPIPE"):
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # salir de "less" a medias no es un error
+        return print_report(load_last_run())
+
+    setup_logging()
     error = check_model()
     if error:
         sys.exit(error)
 
-    logger.info("building graph")
-    graph = build_graph()
-
-    logger.info("running pipeline")
-    final_state = graph.invoke({})
+    final_state = run_pipeline()
     final_state["market_volatility"] = current_volatility()
     cache = NewsCache()
     now = datetime.now(timezone.utc)
@@ -151,7 +126,11 @@ def main() -> None:
     cache.close()
     logger.info("run recorded in run_history")
 
-    with open("output.json", "w", encoding="utf-8") as f:
+    if not scored and OUTPUT.exists():
+        logger.info("no new articles: output.json keeps the last run that had news")
+        return  # para poder releerlas con --last y --open
+
+    with OUTPUT.open("w", encoding="utf-8") as f:
         json.dump(final_state, f, ensure_ascii=False, indent=2, default=str)
     logger.info("output written to output.json")
 

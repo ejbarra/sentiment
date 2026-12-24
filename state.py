@@ -17,6 +17,7 @@ class Article(TypedDict):
     channel: str              # supply | demand | price report | none (sin efecto en el crudo)
     impact_level: str         # high | medium | low
     impact_reason: str
+    reading: str              # texto para leer en el reporte
     idioma_detectado: str     # en | es | unknown
     feed_origen: str          # nombre del feed RSS de origen
 

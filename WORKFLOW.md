@@ -18,10 +18,10 @@ uv run main.py
 build_graph()  (graph.py)
       │
       ▼
-graph.invoke({})
+run_pipeline()
       │
       ▼
- fetch ──▶ filter ──▶ dedup ──┬──▶ summarize ──▶ score ──▶ aggregate ──▶ END
+ fetch ──▶ filter ──▶ dedup ──┬──▶ summarize ──▶ score ──▶ read ──▶ group ──▶ aggregate ──▶ END
                                │
                                └──▶ END   (si no quedan artículos nuevos)
       │
@@ -45,7 +45,9 @@ flowchart TD
     Cond -- sí --> Summarize["summarize\nnodes/summarizer.py\nOllama: solo textos largos"]
 
     Summarize --> Score["score\nnodes/scorer.py\nOllama: sentimiento + razón"]
-    Score --> Aggregate["aggregate\nnodes/aggregator.py\nscore ponderado + señal"]
+    Score --> Read["read\nnodes/reader.py\ntexto para leer en el reporte"]
+    Read --> Group["group\nnodes/grouper.py\nnoticias del mismo hecho"]
+    Group --> Aggregate["aggregate\nnodes/aggregator.py\nscore ponderado + señal"]
     Aggregate --> End
 
     End --> Report["print_report()"]
@@ -61,13 +63,15 @@ flowchart TD
 
 ## 1. Arranque (`main.py`)
 
-1. Se configura `logging` a stdout con timestamps (`HH:MM:SS`).
+1. El detalle técnico (`logging`) va a `last_run.log`; en la terminal solo salen los avisos y en
+   qué fase va. Con `--last` se vuelve a mostrar el último reporte y con `--open N` se abre el
+   artículo N en el navegador; ninguna de las dos ejecuta el pipeline.
 2. `build_graph()` construye y compila el `StateGraph` de LangGraph.
-3. `graph.invoke({})` ejecuta el pipeline completo con un estado inicial vacío; LangGraph va
+3. `run_pipeline()` ejecuta el pipeline completo con un estado inicial vacío; LangGraph va
    pasando el `PipelineState` de nodo en nodo, cada uno mutando y devolviendo el mismo dict.
 4. Al terminar:
-   - `print_report(final_state)` imprime un reporte de consola con conteos, señal agregada,
-     score, desglose por idioma/feed/sentimiento y los "top drivers".
+   - `print_report(final_state)` (`report.py`) imprime las noticias y, al final, los conteos y la
+     señal.
    - Se calcula `sentiment_breakdown` (conteo por etiqueta) y se guarda la corrida en SQLite
      vía `NewsCache.record_run(...)` (tabla `run_history`).
    - Se vuelca el `final_state` completo a `output.json`.
@@ -87,7 +91,9 @@ flowchart TD
   - Descarga el RSS con `requests` (timeout 15s, `User-Agent` propio) y lo parsea con
     `feedparser`.
   - Normaliza la fecha a UTC (si el feed no la da, la busca en la URL), ordena de más nueva a más
-    vieja y toma como máximo `MAX_ARTICLES_PER_FEED` (5) entradas por feed.
+    vieja y toma como máximo `MAX_ARTICLES_PER_FEED` (5) entradas por feed, o el `limit` propio
+    del feed. Con `only_oil` toma solo los titulares que nombran petróleo o energía, y descarta
+    los medios de `BLOCKED_OUTLETS`, que republican noticias viejas con fecha de hoy.
   - Normaliza cada entrada a un dict `Article` con campos vacíos/por defecto (score, sentimiento,
     idioma, etc. se completan en fases posteriores).
   - Si la petición falla, incrementa el contador de fallos del feed (`_record_feed_failure`).
@@ -157,6 +163,17 @@ LLM).
 > `main.py` comprueba antes de empezar que Ollama responde y que el modelo está instalado; si no,
 > termina con un mensaje y no registra la corrida.
 
+
+### Nodo `read` (`nodes/reader.py`)
+
+Prepara `reading`, el texto que se lee en el reporte. No influye en el sentimiento ni en la señal.
+
+1. Descarga la página original si `robots.txt` lo permite. Los enlaces de Google News no llevan al
+   artículo, así que de esas noticias solo hay titular.
+2. Si la noticia afecta al crudo, el modelo la resume en 100-150 palabras. Si el resumen trae una
+   cifra que no está en el artículo, se descarta y se usa el comienzo del texto.
+3. Las demás muestran el comienzo del artículo (`READING_LEAD_CHARS`), o el texto del RSS.
+
 ---
 
 ## 5b. Nodo `group` (`nodes/grouper.py`)
@@ -199,11 +216,11 @@ lo publicado en las últimas `ROLLING_WINDOW_HOURS` horas y `rolling_signal()` l
 Es la señal principal del reporte y se guarda en `run_history` (`signal_24h`, `score_24h`,
 `articles_24h`, `events_24h`). Después:
 
-1. `print_report()` imprime en consola el resumen legible (timestamp, conteos, señal, score,
-   desglose por idioma/feed/sentimiento, drivers y el detalle de cada artículo puntuado).
+1. `print_report()` imprime cada artículo con su texto completo, sin cortar, y al final conteos,
+   señal, drivers y movimiento esperado.
 2. Se guarda la corrida en `run_history` (SQLite, vía `NewsCache.record_run`) con todos los
    contadores y el desglose de sentimientos — esto alimenta el histórico para graficar tendencias.
-3. Se escribe `output.json` con el `final_state` completo (incluye todos los artículos crudos,
+3. Si hubo noticias nuevas, se escribe `output.json` con el `final_state` completo (incluye todos los artículos crudos,
    filtrados y puntuados) — sirve como snapshot detallado de la corrida.
 4. Fin de la ejecución.
 
@@ -229,12 +246,12 @@ uv run plot_history.py [--db ruta.db] [--output out.png] [--show]
 |------------------------|---------------------------|----------------------------------------------|
 | `news_cache.db` (`analyzed_news`) | En `score` node, por artículo exitoso | Hash, título, fuente, sentimiento (dedup entre corridas) |
 | `news_cache.db` (`run_history`)   | Al final de `main.py`     | Snapshot agregado de cada corrida completa   |
-| `output.json`           | Al final de `main.py`     | Estado completo de la última corrida          |
+| `output.json`           | Al final de `main.py`     | Estado completo de la última corrida con noticias nuevas |
 | `sentiment_history.png` | Manual (`plot_history.py`) | Gráfico histórico de tendencia de sentimiento |
 
 ## Dependencias externas en tiempo de ejecución
 
 - **Ollama** corriendo en `http://localhost:11434` con el modelo de `config.py` descargado
-  (usado por `summarize` y `score`).
+  (usado por `summarize`, `score`, `read` y `group`).
 - Acceso a internet para los feeds RSS de `feeds.py`.
 - SQLite local (`news_cache.db`, creado automáticamente si no existe).
