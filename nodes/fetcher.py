@@ -1,8 +1,12 @@
-import feedparser
+import calendar
 import logging
-import requests
+import re
 import time
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+import feedparser
+import requests
 
 from config import (
     FEED_RETRY_COOLDOWN_HOURS,
@@ -19,13 +23,36 @@ _feed_failures: dict[str, int] = {}
 _feed_disabled_until: dict[str, float] = {}
 
 
+_URL_DATE = re.compile(r"/(20\d{2})/(\d{1,2})/(\d{1,2})/")
+
+
+def _published_iso(entry: dict) -> str:
+    """Fecha de publicacion en ISO UTC, o "" si el feed no la da.
+
+    Los RSS usan formatos distintos (RFC 822 casi siempre); feedparser ya los
+    normaliza a UTC en *_parsed. World Oil no manda fecha, pero la lleva en la URL.
+    """
+    parsed = entry.get("published_parsed") or entry.get("updated_parsed")
+    if parsed:
+        return datetime.fromtimestamp(calendar.timegm(parsed), timezone.utc).isoformat()
+    match = _URL_DATE.search(entry.get("link", ""))
+    if match:
+        try:
+            day = datetime(*map(int, match.groups()), tzinfo=timezone.utc)
+        except ValueError:
+            return ""
+        # Solo se conoce el dia: se toma su final, sin pasar de ahora.
+        return min(day + timedelta(days=1), datetime.now(timezone.utc)).isoformat()
+    return ""
+
+
 def _parse_entry(entry: dict, source_name: str) -> dict:
     return {
         "title":   entry.get("title", "").strip(),
         "summary": entry.get("summary", entry.get("description", "")).strip(),
         "url":     entry.get("link", ""),
         "source":  source_name,
-        "published": entry.get("published", entry.get("updated", "")),
+        "published": _published_iso(entry),
         "relevance_score":    0.0,
         "matched_categories": [],
         "llm_summary":        "",
@@ -62,43 +89,50 @@ def _record_feed_failure(feed_name: str) -> None:
         )
 
 
+def _fetch_feed(feed: dict) -> list[dict]:
+    """Descarga un feed y devuelve sus articulos mas recientes primero."""
+    feed_name = feed["name"]
+    if not _is_feed_available(feed_name):
+        logger.debug("feed_skipped name=%s (disabled)", feed_name)
+        return []
+
+    try:
+        resp = requests.get(
+            feed["url"],
+            headers={"User-Agent": "OilSentimentBot/2.0"},  # EIA responde 403 a un UA de navegador
+            timeout=REQUEST_TIMEOUT,
+        )
+        resp.raise_for_status()
+        articles = [_parse_entry(e, feed_name) for e in feedparser.parse(resp.content).entries]
+    except Exception as exc:
+        _record_feed_failure(feed_name)
+        logger.warning("feed=%s error=%s failures=%d", feed_name, exc, _feed_failures.get(feed_name, 0))
+        return []
+
+    _feed_failures[feed_name] = 0
+    articles = [a for a in articles if a["title"]]
+    if not articles:
+        logger.warning("feed=%s responde pero no trae articulos (URL cambiada?)", feed_name)
+    # Google News ordena por relevancia, no por fecha: sin esto el tope se llena de notas viejas.
+    articles.sort(key=lambda a: a["published"], reverse=True)
+    articles = articles[:MAX_ARTICLES_PER_FEED]
+    logger.info("feed=%s articles=%d", feed_name, len(articles))
+    return articles
+
+
 def fetch_node(state: PipelineState) -> PipelineState:
-    all_articles: list[dict] = []
-
-    for feed in RSS_FEEDS:
-        feed_name = feed["name"]
-
-        if not _is_feed_available(feed_name):
-            logger.debug("feed_skipped name=%s (disabled)", feed_name)
-            continue
-
-        try:
-            resp = requests.get(
-                feed["url"],
-                headers={"User-Agent": "OilSentimentBot/2.0"},
-                timeout=REQUEST_TIMEOUT,
-            )
-            resp.raise_for_status()
-            parsed = feedparser.parse(resp.content)
-            entries = parsed.entries[:MAX_ARTICLES_PER_FEED]
-            for entry in entries:
-                article = _parse_entry(entry, feed_name)
-                if article["title"]:
-                    all_articles.append(article)
-            _feed_failures[feed_name] = 0
-            logger.info("feed=%s articles=%d", feed_name, len(entries))
-        except Exception as exc:
-            _record_feed_failure(feed_name)
-            logger.warning("feed=%s error=%s failures=%d", feed_name, exc, _feed_failures.get(feed_name, 0))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        all_articles = [a for batch in pool.map(_fetch_feed, RSS_FEEDS) for a in batch]
 
     state["raw_articles"]            = all_articles
     state["filtered_articles"]       = []
     state["scored_articles"]         = []
     state["discarded_count"]         = 0
     state["duplicate_count"]         = 0
+    state["failed_count"]            = 0
     state["expired_count"]           = 0
     state["language_discarded_count"] = 0
-    state["aggregate_signal"]        = ""
+    state["aggregate_signal"]        = "no data"
     state["aggregate_score"]         = 0.0
     state["top_drivers"]             = []
     state["run_timestamp"]           = datetime.now(timezone.utc).isoformat()

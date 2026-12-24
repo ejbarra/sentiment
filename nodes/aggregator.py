@@ -24,7 +24,7 @@ def aggregate_node(state: PipelineState) -> PipelineState:
     articles = state["scored_articles"]
 
     if not articles:
-        state["aggregate_signal"] = "neutral"
+        state["aggregate_signal"] = "no data"  # no es lo mismo que "neutral"
         state["aggregate_score"] = 0.0
         state["top_drivers"] = []
         logger.info("aggregate_node no scored articles")

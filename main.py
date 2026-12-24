@@ -3,6 +3,9 @@ import logging
 import sys
 from collections import Counter
 
+import requests
+
+from config import OLLAMA_BASE_URL, OLLAMA_MODEL
 from graph import build_graph
 from news_cache import NewsCache
 
@@ -15,10 +18,21 @@ logging.basicConfig(
 logger = logging.getLogger("main")
 
 
+def check_model() -> str | None:
+    """Devuelve un mensaje de error si Ollama o el modelo no estan disponibles."""
+    try:
+        resp = requests.post(f"{OLLAMA_BASE_URL}/api/show", json={"model": OLLAMA_MODEL}, timeout=10)
+    except requests.exceptions.RequestException:
+        return f"Ollama no responde en {OLLAMA_BASE_URL}. Inicialo con: ollama serve"
+    if not resp.ok:
+        return f"El modelo {OLLAMA_MODEL} no esta instalado. Instalalo con: ollama pull {OLLAMA_MODEL}"
+    return None
+
+
 def print_report(state: dict) -> None:
     sep = "-" * 60
     print(f"\n{sep}")
-    print("OIL SENTIMENT REPORT  (Tev1:4b)")
+    print(f"OIL SENTIMENT REPORT  ({OLLAMA_MODEL})")
     print(sep)
     print(f"Timestamp         : {state.get('run_timestamp', '')}")
     print(f"Raw articles      : {len(state.get('raw_articles', []))}")
@@ -28,13 +42,17 @@ def print_report(state: dict) -> None:
     print(f"Duplicates        : {state.get('duplicate_count', 0)}")
 
     scored = state.get("scored_articles", [])
-    no_new_data = not scored and state.get("duplicate_count", 0) > 0
 
+    failed = state.get("failed_count", 0)
     print(f"Analyzed          : {len(scored)}")
-    if no_new_data:
-        print("Signal            : NO NEW DATA (all candidate articles were already analyzed in a previous run)")
-    else:
-        print(f"Signal            : {state.get('aggregate_signal', '').upper()}")
+    if failed:
+        print(f"FAILED            : {failed}  (excluded from the signal; will be retried next run)")
+    if not scored:
+        reason = "the model failed on every article" if failed else "no new articles since the last run"
+        print(f"Signal            : NO DATA ({reason})")
+        print(sep)
+        return
+    print(f"Signal            : {state.get('aggregate_signal', '').upper()}")
     print(f"Score             : {state.get('aggregate_score', 0.0):+.4f}  (-2 bearish / +2 bullish)")
 
     if scored:
@@ -62,10 +80,15 @@ def print_report(state: dict) -> None:
                 f"  [{lang:2s}] [{a['sentiment'].upper():16s}] {a['sentiment_score']:+.2f}"
                 f" [{a['impact_level'].upper():6s}] {a['title'][:60]}"
             )
+            print(f"         {a['impact_reason']}")
     print(sep)
 
 
 def main() -> None:
+    error = check_model()
+    if error:
+        sys.exit(error)
+
     logger.info("building graph")
     graph = build_graph()
 
@@ -90,6 +113,8 @@ def main() -> None:
         language_discarded_count=final_state.get("language_discarded_count", 0),
         sentiment_breakdown=sentiment_breakdown,
         top_drivers=final_state.get("top_drivers", []),
+        model=OLLAMA_MODEL,
+        failed_count=final_state.get("failed_count", 0),
     )
     cache.close()
     logger.info("run recorded in run_history")

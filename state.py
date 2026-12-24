@@ -26,9 +26,10 @@ class PipelineState(TypedDict):
     scored_articles: list[Article]
     discarded_count: int
     duplicate_count: int
+    failed_count: int          # articulos que el LLM no pudo clasificar
     expired_count: int
     language_discarded_count: int
-    aggregate_signal: str      # bullish | medium bullish | neutral | medium bearish | bearish
+    aggregate_signal: str      # una etiqueta de sentimiento, o "no data"
     aggregate_score: float
     top_drivers: list[str]
     run_timestamp: str

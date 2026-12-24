@@ -7,9 +7,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from config import (
+    OLLAMA_MODEL,
     OLLAMA_NUM_PREDICT,
     OLLAMA_TEMPERATURE,
     OLLAMA_TOP_P,
@@ -21,16 +22,13 @@ from feeds import RSS_FEEDS
 from news_cache import NewsCache
 from nodes.scorer import (
     build_payload,
-    clean_label,
-    extract_response,
-    parse_done_reason,
+    parse_response,
     score_article,
     score_node,
-    NUM_PREDICT,
-    VALID_LABELS,
-    TIMEOUT_SECONDS,
 )
-from nodes.filter import filter_node, _is_within_age_limit, detect_language
+from nodes.dedup import dedup_node
+from nodes.fetcher import _fetch_feed, _published_iso
+from nodes.filter import filter_node, _score_article, _is_within_age_limit, detect_language
 from nodes.aggregator import aggregate_node, _aggregate_to_signal
 
 
@@ -45,9 +43,6 @@ class TestSentimentCategories:
     def test_all_expected_labels(self):
         expected = {"bullish", "medium bullish", "neutral", "medium bearish", "bearish"}
         assert set(VALID_SENTIMENTS) == expected
-
-    def test_valid_labels_matches_config(self):
-        assert VALID_LABELS == set(VALID_SENTIMENTS)
 
     def test_value_map_covers_all(self):
         for label in VALID_SENTIMENTS:
@@ -75,82 +70,26 @@ class TestModelConfig:
     def test_num_predict(self):
         assert OLLAMA_NUM_PREDICT == 512
 
-    def test_num_predict_matches_scorer(self):
-        assert OLLAMA_NUM_PREDICT == NUM_PREDICT
-
-    def test_timeout(self):
-        assert TIMEOUT_SECONDS == 60
-
     def test_supported_languages(self):
         assert set(SUPPORTED_LANGUAGES) == {"en", "es"}
 
 
 # ---------------------------------------------------------------------------
-# clean_label (robust parsing)
+# parse_response
 # ---------------------------------------------------------------------------
 
-class TestCleanLabel:
-    def test_exact_match_all_labels(self):
-        for label in VALID_LABELS:
-            assert clean_label(label) == label
+class TestParseResponse:
+    def test_all_labels(self):
+        for label in VALID_SENTIMENTS:
+            content = json.dumps({"reason": "x", "sentiment": label})
+            assert parse_response(content) == (label, "x")
 
-    def test_strips_whitespace(self):
-        assert clean_label("  bullish  ") == "bullish"
-
-    def test_strips_newlines(self):
-        assert clean_label("medium bearish\n") == "medium bearish"
-
-    def test_strips_punctuation(self):
-        assert clean_label("bullish.") == "bullish"
-        assert clean_label('"neutral"') == "neutral"
-
-    def test_case_insensitive(self):
-        assert clean_label("BULLISH") == "bullish"
-        assert clean_label("Medium Bearish") == "medium bearish"
-
-    def test_embedded_label_extracted(self):
-        assert clean_label("The sentiment is bullish today") == "bullish"
-        assert clean_label("Classification: medium bullish") == "medium bullish"
-
-    def test_empty_returns_empty(self):
-        assert clean_label("") == ""
-
-    def test_none_returns_empty(self):
-        assert clean_label(None) == ""
-
-    def test_json_wrapped_response(self):
-        assert clean_label('{"label": "bearish"}') == "bearish"
-
-    def test_long_paragraph_with_label(self):
-        text = (
-            "After analyzing the oil market data and geopolitical factors, "
-            "my classification is medium bullish based on the moderate supply "
-            "constraints and seasonal demand patterns."
-        )
-        assert clean_label(text) == "medium bullish"
-
-    def test_think_tokens_stripped(self):
-        raw = "<think>OPEC cuts are bullish</think>\nbullish"
-        assert clean_label(raw) == "bullish"
-
-    def test_thinking_tags_stripped(self):
-        raw = "<thinking>Analyzing...</thinking>\nbearish"
-        assert clean_label(raw) == "bearish"
-
-    def test_special_tokens_stripped(self):
-        raw = "</think>The answer is medium bullish"
-        assert clean_label(raw) == "medium bullish"
-
-    def test_multiline_think(self):
-        raw = "<think>\nLine 1\nLine 2\n</think>\nmedium bullish"
-        assert clean_label(raw) == "medium bullish"
-
-    def test_empty_after_strip(self):
-        assert clean_label("<think>reasoning</think>") == ""
-
-    def test_garbage_returns_empty(self):
-        assert clean_label("I don't know what to say") == ""
-        assert clean_label("???") == ""
+    @pytest.mark.parametrize("content", [
+        "", None, "bullish", "{", "[]", '{"reason": "x"}',
+        '{"sentiment": "very bullish"}', '{"sentiment": null}',
+    ])
+    def test_invalid_is_none_not_neutral(self, content):
+        assert parse_response(content) is None
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +99,7 @@ class TestCleanLabel:
 class TestBuildPayload:
     def test_structure(self):
         payload = build_payload("Oil rally", "Prices surge on OPEC cut")
-        assert payload["model"] == "qwen3.5:9b"
+        assert payload["model"] == OLLAMA_MODEL
         assert payload["stream"] is False
         assert payload["options"]["temperature"] == 0.0
         assert payload["options"]["num_predict"] == 512
@@ -185,34 +124,7 @@ class TestBuildPayload:
         long_body = "x" * 2000
         payload = build_payload("Title", long_body)
         user_content = payload["messages"][1]["content"]
-        # The news_text is truncated to 1000 chars, then wrapped with the classify prompt
-        prefix = "Classify the sentiment of this oil news.\n\n"
-        assert len(user_content) <= 1000 + len(prefix) + 50  # small margin for "Title: Title\nContent: "
-
-
-# ---------------------------------------------------------------------------
-# extract_response / parse_done_reason
-# ---------------------------------------------------------------------------
-
-class TestExtractResponse:
-    def test_normal(self):
-        data = {"message": {"content": "bullish"}}
-        assert extract_response(data) == "bullish"
-
-    def test_none_content(self):
-        data = {"message": {"content": None}}
-        assert extract_response(data) == ""
-
-    def test_missing_message(self):
-        assert extract_response({}) == ""
-
-
-class TestParseDoneReason:
-    def test_normal(self):
-        assert parse_done_reason({"done_reason": "stop"}) == "stop"
-
-    def test_missing(self):
-        assert parse_done_reason({}) == "unknown"
+        assert len(user_content) == 1500
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +219,13 @@ class TestFilterTimeWindow:
     def test_unparseable_date_passes(self):
         assert _is_within_age_limit("not-a-date", 24) is True
 
+    def test_rfc822_dates_are_filtered(self):
+        # Formato normal de RSS; antes no se entendia y pasaban notas de meses atras.
+        now = datetime.now(timezone.utc)
+        fmt = "%a, %d %b %Y %H:%M:%S +0000"
+        assert _is_within_age_limit((now - timedelta(hours=1)).strftime(fmt), 24) is True
+        assert _is_within_age_limit((now - timedelta(days=90)).strftime(fmt), 24) is False
+
     def test_z_suffix_handled(self):
         now_z = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         assert _is_within_age_limit(now_z, 24) is True
@@ -332,6 +251,9 @@ class TestLanguageDetection:
     def test_spanish_short_text(self):
         lang = detect_language("Los precios del petroleo suben por temores de suministro")
         assert lang == "es"
+
+    def test_spanish_headline_misread_as_catalan(self):
+        assert detect_language("El petróleo cayó cerca del 3 % después de que Trump descartara un ataque inmediato") == "es"
 
     def test_filter_node_discards_non_en_es(self):
         state = {
@@ -389,45 +311,63 @@ class TestLanguageDetection:
 # ---------------------------------------------------------------------------
 
 class TestFeedsConfig:
-    def test_no_removed_feeds(self):
-        removed_names = {
-            "Reuters Energy", "Bloomberg Markets", "Financial Times",
-            "Energy Intelligence", "S&P Global Platts", "RT News",
-            "Natural Gas Intel",
-        }
-        feed_names = {f["name"] for f in RSS_FEEDS}
-        assert feed_names.isdisjoint(removed_names)
-
-    def test_retained_feeds_present(self):
-        retained = {"OilPrice.com", "Rigzone", "EIA News", "Investing.com Oil",
-                     "MarketWatch", "Seeking Alpha Energy", "Al Jazeera", "Middle East Eye"}
-        feed_names = {f["name"] for f in RSS_FEEDS}
-        assert retained.issubset(feed_names)
-
-    def test_new_english_feeds_present(self):
-        new_en = {"World Oil", "Oil & Gas Journal", "Upstream Online",
-                   "Hellenic Shipping Oil", "Argus Media", "API News",
-                   "Offshore Engineer", "Hart Energy", "CNBC Energy", "Reuters Oil Report"}
-        feed_names = {f["name"] for f in RSS_FEEDS}
-        assert new_en.issubset(feed_names)
-
-    def test_new_spanish_feeds_present(self):
-        new_es = {"El Economista Energia", "Expansion Energia",
-                   "Cinco Dias Energia", "Bolsamania Petroleo"}
-        feed_names = {f["name"] for f in RSS_FEEDS}
-        assert new_es.issubset(feed_names)
-
-    def test_arab_news_present(self):
-        feed_names = {f["name"] for f in RSS_FEEDS}
-        assert "Arab News Energy" in feed_names
-
     def test_all_feeds_have_name_and_url(self):
         for feed in RSS_FEEDS:
-            assert "name" in feed and feed["name"]
-            assert "url" in feed and feed["url"]
+            assert feed["name"]
+            assert feed["url"].startswith("https://")
 
-    def test_total_feed_count(self):
-        assert len(RSS_FEEDS) >= 23
+    def test_names_are_unique(self):
+        names = [f["name"] for f in RSS_FEEDS]
+        assert len(names) == len(set(names))
+
+
+class TestFetcher:
+    def test_date_from_url_when_feed_has_none(self):
+        entry = {"link": "https://www.worldoil.com/news/2026/7/3/some-title/"}
+        assert _published_iso(entry).startswith("2026-07-04T00:00")
+
+    def test_no_date_anywhere(self):
+        assert _published_iso({"link": "https://x.com/a"}) == ""
+
+    @patch("nodes.fetcher.requests.get")
+    def test_newest_entries_win_the_cap(self, mock_get):
+        items = "".join(
+            f"<item><title>day {d}</title><link>https://x.com/{d}</link>"
+            f"<pubDate>{d:02d} Jul 2026 10:00:00 GMT</pubDate></item>"
+            for d in (1, 9, 3, 8, 2, 7, 6)
+        )
+        mock_get.return_value.content = f"<rss version='2.0'><channel>{items}</channel></rss>".encode()
+        titles = [a["title"] for a in _fetch_feed({"name": "T", "url": "https://x.com"})]
+        assert titles == ["day 9", "day 8", "day 7", "day 6", "day 3"]
+
+
+class TestRelevance:
+    @pytest.mark.parametrize("title", [
+        "Oil Hits One-Month High", "Ukraine Hits Russian Refineries",
+        "Two tankers struck", "El crudo sube con fuerza", "La OPEP recorta",
+    ])
+    def test_oil_titles_pass(self, title):
+        assert _score_article(title)[0] == 1.0
+
+    @pytest.mark.parametrize("title", ["Turmoil in parliament", "Actor wins award"])
+    def test_unrelated_titles_fail(self, title):
+        assert _score_article(title)[0] == 0.0
+
+
+class TestDedup:
+    @patch("nodes.dedup.NewsCache")
+    def test_cached_and_repeated_stories_are_dropped(self, mock_cache_cls):
+        mock_cache_cls.compute_hash.side_effect = lambda title, url: url
+        mock_cache_cls.return_value.is_duplicate.side_effect = lambda h: h == "seen"
+        articles = [
+            {"title": "Already analyzed story", "url": "seen", "source": "Rigzone"},
+            {"title": "Oil Hits One-Month High", "url": "a", "source": "OilPrice.com"},
+            {"title": "Oil hits one-month high - Reuters", "url": "b", "source": "GNews WTI Brent"},
+            {"title": "Oil falls to one-year low", "url": "c", "source": "Rigzone"},
+        ]
+        result = dedup_node({"filtered_articles": articles})
+        assert [a["url"] for a in result["filtered_articles"]] == ["a", "c"]
+        assert result["duplicate_count"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -458,7 +398,7 @@ class TestAggregator:
             "top_drivers": [],
         }
         result = aggregate_node(state)
-        assert result["aggregate_signal"] == "neutral"
+        assert result["aggregate_signal"] == "no data"
         assert result["aggregate_score"] == 0.0
 
     def test_aggregate_single_bullish(self):
@@ -514,206 +454,98 @@ class TestAggregator:
 # score_article: direct Ollama integration tests
 # ---------------------------------------------------------------------------
 
-def _mock_response(content: str, done_reason: str = "stop") -> MagicMock:
+def _mock_response(label: str) -> MagicMock:
     mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.raise_for_status = MagicMock()
     mock_resp.json.return_value = {
-        "message": {"content": content},
-        "done_reason": done_reason,
+        "message": {"content": json.dumps({"reason": "why", "sentiment": label}) if label else ""},
     }
     return mock_resp
 
 
+@patch("nodes.scorer.requests.post")
 class TestScoreArticle:
-    @patch("nodes.scorer.requests.post")
     def test_valid_label(self, mock_post):
         mock_post.return_value = _mock_response("bullish")
         result = score_article("OPEC cuts", "Production reduced")
-        assert result["label"] == "bullish"
-        assert result["retry_used"] is False
-        assert result["latency_ms"] > 0
+        assert (result["label"], result["reason"], result["retry_used"]) == ("bullish", "why", False)
 
-    @patch("nodes.scorer.requests.post")
     def test_empty_triggers_retry(self, mock_post):
-        mock_post.side_effect = [
-            _mock_response("", done_reason="length"),
-            _mock_response("medium bearish"),
-        ]
+        mock_post.side_effect = [_mock_response(""), _mock_response("medium bearish")]
         result = score_article("Oil drops", "Prices fall")
-        assert result["label"] == "medium bearish"
-        assert result["retry_used"] is True
-        assert mock_post.call_count == 2
+        assert (result["label"], result["retry_used"]) == ("medium bearish", True)
 
-    @patch("nodes.scorer.requests.post")
-    def test_both_empty_falls_neutral(self, mock_post):
-        mock_post.side_effect = [
-            _mock_response("", done_reason="length"),
-            _mock_response("", done_reason="length"),
-        ]
-        result = score_article("Mystery news", "Unclear impact")
-        assert result["label"] == "neutral"
-        assert result["retry_used"] is True
+    def test_two_failures_give_no_label(self, mock_post):
+        mock_post.side_effect = [_mock_response(""), _mock_response("")]
+        assert score_article("Mystery news", "Unclear impact")["label"] is None
 
-    @patch("nodes.scorer.requests.post")
-    def test_timeout_returns_neutral(self, mock_post):
+    def test_request_errors_give_no_label(self, mock_post):
         import requests as req_lib
         mock_post.side_effect = req_lib.exceptions.Timeout()
         result = score_article("Slow news", "Takes too long")
-        assert result["label"] == "neutral"
-        assert result["done_reason"] == "timeout_attempt1"
-
-    @patch("nodes.scorer.requests.post")
-    def test_think_tokens_cleaned(self, mock_post):
-        mock_post.return_value = _mock_response("<think>reasoning...</think>\nbearish")
-        result = score_article("Bearish news", "Market crash")
-        assert result["label"] == "bearish"
+        assert result["label"] is None
+        assert "Timeout" in result["error"]
 
 
 # ---------------------------------------------------------------------------
-# score_node: integration with cache + 5 categories
+# score_node
 # ---------------------------------------------------------------------------
 
+def _article(title: str) -> dict:
+    return {
+        "title": title, "summary": "OPEC cut production", "source": "Test",
+        "article_hash": f"hash {title}", "idioma_detectado": "es",
+    }
+
+
+@patch("nodes.scorer.NewsCache")
+@patch("nodes.scorer.score_article")
 class TestScoreNode:
-    def _make_article(self, title="Oil prices surge", url="http://test.com/1"):
-        return {
-            "title": title,
-            "summary": "OPEC cut production",
-            "url": url,
-            "source": "Test",
-            "published": datetime.now(timezone.utc).isoformat(),
-            "relevance_score": 0.8,
-            "matched_categories": ["OIL_DIRECT:crude oil"],
-            "llm_summary": "OPEC production cut announced",
-            "article_hash": "",
-            "sentiment": "",
-            "sentiment_score": 0.0,
-            "sentiment_value": 0,
-            "impact_level": "",
-            "impact_reason": "",
-            "idioma_detectado": "en",
-            "feed_origen": "Test",
-        }
+    def _result(self, label):
+        return {"label": label, "reason": "why", "latency_ms": 1.0, "retry_used": False, "error": "e"}
 
-    @patch("nodes.scorer.NewsCache")
-    @patch("nodes.scorer.score_article")
-    def test_valid_response_mapped(self, mock_score, mock_cache_cls):
-        mock_score.return_value = {
-            "label": "medium bullish", "latency_ms": 5000.0,
-            "raw_response": "medium bullish", "done_reason": "stop",
-            "retry_used": False,
-        }
-        mock_cache_cls.compute_hash.return_value = "hash_mb"
-        mock_cache_cls.return_value.is_duplicate.return_value = False
-        state = {
-            "filtered_articles": [self._make_article()],
-            "scored_articles": [],
-            "duplicate_count": 0,
-        }
-        result = score_node(state)
-        assert len(result["scored_articles"]) == 1
-        art = result["scored_articles"][0]
-        assert art["sentiment"] == "medium bullish"
-        assert art["sentiment_value"] == 1
-        assert art["sentiment_score"] == 1.0
-
-    @patch("nodes.scorer.NewsCache")
-    @patch("nodes.scorer.score_article")
-    def test_empty_response_falls_neutral(self, mock_score, mock_cache_cls):
-        mock_score.return_value = {
-            "label": "neutral", "latency_ms": 3000.0,
-            "raw_response": "", "done_reason": "length",
-            "retry_used": True,
-        }
-        mock_cache_cls.compute_hash.return_value = "hash_inv"
-        mock_cache_cls.return_value.is_duplicate.return_value = False
-        state = {
-            "filtered_articles": [self._make_article()],
-            "scored_articles": [],
-            "duplicate_count": 0,
-        }
-        result = score_node(state)
-        assert len(result["scored_articles"]) == 1
-        art = result["scored_articles"][0]
-        assert art["sentiment"] == "neutral"
-        assert art["sentiment_value"] == 0
-
-    @patch("nodes.scorer.NewsCache")
-    @patch("nodes.scorer.score_article")
-    def test_timeout_returns_neutral(self, mock_score, mock_cache_cls):
-        mock_score.return_value = {
-            "label": "neutral", "latency_ms": 60000.0,
-            "raw_response": "", "done_reason": "timeout_attempt1",
-            "retry_used": False,
-        }
-        mock_cache_cls.compute_hash.return_value = "hash_exc"
-        mock_cache_cls.return_value.is_duplicate.return_value = False
-        state = {
-            "filtered_articles": [self._make_article()],
-            "scored_articles": [],
-            "duplicate_count": 0,
-        }
-        result = score_node(state)
-        assert len(result["scored_articles"]) == 1
-        art = result["scored_articles"][0]
-        assert art["sentiment"] == "neutral"
-        assert art["sentiment_value"] == 0
-
-    @patch("nodes.scorer.NewsCache")
-    def test_duplicate_article_skipped(self, mock_cache_cls):
-        mock_cache_cls.compute_hash.return_value = "hash_dup"
-        mock_cache_cls.return_value.is_duplicate.return_value = True
-        state = {
-            "filtered_articles": [self._make_article()],
-            "scored_articles": [],
-            "duplicate_count": 0,
-        }
-        result = score_node(state)
-        assert len(result["scored_articles"]) == 0
-        assert result["duplicate_count"] == 1
-
-    @patch("nodes.scorer.NewsCache")
-    @patch("nodes.scorer.score_article")
     def test_all_five_categories(self, mock_score, mock_cache_cls):
-        for i, label in enumerate(VALID_SENTIMENTS):
-            mock_score.return_value = {
-                "label": label, "latency_ms": 5000.0,
-                "raw_response": label, "done_reason": "stop",
-                "retry_used": False,
-            }
-            mock_cache_cls.compute_hash.return_value = f"hash_{i}"
-            mock_cache_cls.return_value.is_duplicate.return_value = False
-            state = {
-                "filtered_articles": [self._make_article(url=f"http://test.com/{label}")],
-                "scored_articles": [],
-                "duplicate_count": 0,
-            }
-            result = score_node(state)
-            art = result["scored_articles"][0]
+        for label in VALID_SENTIMENTS:
+            mock_score.return_value = self._result(label)
+            art = score_node({"filtered_articles": [_article("x")]})["scored_articles"][0]
             assert art["sentiment"] == label
             assert art["sentiment_value"] == SENTIMENT_VALUE_MAP[label]
+            assert art["impact_reason"] == "why"
+            assert art["idioma_detectado"] == "es"
 
-    @patch("nodes.scorer.NewsCache")
-    @patch("nodes.scorer.score_article")
-    def test_article_preserves_language_field(self, mock_score, mock_cache_cls):
-        mock_score.return_value = {
-            "label": "bullish", "latency_ms": 4000.0,
-            "raw_response": "bullish", "done_reason": "stop",
-            "retry_used": False,
-        }
-        mock_cache_cls.compute_hash.return_value = "hash_lang"
-        mock_cache_cls.return_value.is_duplicate.return_value = False
-        art = self._make_article()
-        art["idioma_detectado"] = "es"
-        state = {
-            "filtered_articles": [art],
-            "scored_articles": [],
-            "duplicate_count": 0,
-        }
-        result = score_node(state)
-        scored_art = result["scored_articles"][0]
-        assert scored_art["idioma_detectado"] == "es"
-        assert scored_art["feed_origen"] == "Test"
+    def test_failures_are_excluded_and_not_cached(self, mock_score, mock_cache_cls):
+        # Regresion oct-2026: el modelo no estaba instalado y todo salia "neutral".
+        mock_score.side_effect = [self._result(None), self._result("bearish")]
+        result = score_node({"filtered_articles": [_article("a"), _article("b")]})
+        assert [a["title"] for a in result["scored_articles"]] == ["b"]
+        assert result["failed_count"] == 1
+        assert mock_cache_cls.return_value.store.call_count == 1
+
+
+class TestRunHistory:
+    def test_old_database_gets_new_columns(self, tmp_path):
+        import sqlite3
+        db = tmp_path / "old.db"
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE run_history (id INTEGER PRIMARY KEY, run_timestamp TEXT, "
+            "aggregate_signal TEXT, aggregate_score REAL, raw_articles INTEGER, "
+            "analyzed_articles INTEGER, discarded_count INTEGER, duplicate_count INTEGER, "
+            "expired_count INTEGER, language_discarded_count INTEGER, "
+            "sentiment_breakdown TEXT, top_drivers TEXT)"
+        )
+        conn.execute("INSERT INTO run_history (id, run_timestamp) VALUES (1, 'old')")
+        conn.commit()
+        conn.close()
+
+        for _ in range(2):  # la migracion debe poder repetirse
+            cache = NewsCache(db)
+            cache.close()
+        cache = NewsCache(db)
+        cache.record_run("new", "bullish", 1.0, 1, 1, 0, 0, 0, 0, {}, [], "m", 2)
+        cache.close()
+        rows = sqlite3.connect(db).execute(
+            "SELECT run_timestamp, model, failed_count FROM run_history ORDER BY id").fetchall()
+        assert rows == [("old", None, None), ("new", "m", 2)]
 
 
 if __name__ == "__main__":

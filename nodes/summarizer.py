@@ -1,8 +1,18 @@
+import html
 import json
 import logging
+import re
 import urllib.request
 
-from config import OLLAMA_BASE_URL, OLLAMA_MODEL, OLLAMA_TEMPERATURE, OLLAMA_TOP_P
+from config import (
+    OLLAMA_BASE_URL,
+    OLLAMA_MODEL,
+    OLLAMA_NUM_CTX,
+    OLLAMA_TEMPERATURE,
+    OLLAMA_TIMEOUT,
+    OLLAMA_TOP_P,
+    SUMMARIZE_MIN_CHARS,
+)
 from state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -19,8 +29,13 @@ Rules:
 """
 
 
+def _plain_text(text: str) -> str:
+    """Quita el HTML que traen muchos RSS (Google News manda solo enlaces)."""
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", text)).split())
+
+
 def _call_ollama(title: str, text: str) -> str:
-    user_msg = f"Title: {title}\n\nContent: {text[:1500]}"
+    user_msg = f"Title: {title}\n\nContent: {text[:6000]}"
     payload = json.dumps({
         "model": OLLAMA_MODEL,
         "messages": [
@@ -32,6 +47,7 @@ def _call_ollama(title: str, text: str) -> str:
         "options": {
             "temperature": OLLAMA_TEMPERATURE,
             "top_p": OLLAMA_TOP_P,
+            "num_ctx": OLLAMA_NUM_CTX,
         },
     }).encode()
 
@@ -41,7 +57,7 @@ def _call_ollama(title: str, text: str) -> str:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=OLLAMA_TIMEOUT) as resp:
         data = json.loads(resp.read())
 
     raw = data["message"]["content"].strip()
@@ -60,8 +76,12 @@ def summarize_node(state: PipelineState) -> PipelineState:
     articles = state["filtered_articles"]
 
     for article in articles:
+        text = _plain_text(article["summary"])
+        if len(text) < SUMMARIZE_MIN_CHARS:
+            article["llm_summary"] = text
+            continue
         try:
-            summary = _call_ollama(article["title"], article["summary"])
+            summary = _call_ollama(article["title"], text)
             article["llm_summary"] = summary
             logger.info(
                 "summarized source=%s lang=%s title=%s",
@@ -69,7 +89,7 @@ def summarize_node(state: PipelineState) -> PipelineState:
             )
         except Exception as exc:
             logger.warning("summarize_error title=%s error=%s", article["title"][:50], exc)
-            article["llm_summary"] = article["summary"][:300]
+            article["llm_summary"] = text[:SUMMARIZE_MIN_CHARS]
 
     state["filtered_articles"] = articles
     return state
