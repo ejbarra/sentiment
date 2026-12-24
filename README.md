@@ -96,6 +96,13 @@ before 13:00 UTC, and compares it with WTI and with the USO/BNO funds before and
 time. Results are cached in `backtest_data/` per model and prompt, so rerun it after changing
 either one to see whether the change helped.
 
+```bash
+uv run backtest_volatility.py     # after backtest.py; does news anticipate HOW MUCH prices move?
+```
+
+Tests whether news volume or tone anticipates the size of the day's move beyond what recent
+volatility and the OVX index already tell.
+
 ## Managing versions
 
 Dependencies live in `pyproject.toml`; `uv.lock` pins the exact versions. Commit both.
