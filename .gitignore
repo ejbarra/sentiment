@@ -16,3 +16,4 @@ models/
 *.db-shm
 *.db-wal
 backtest_data/
+last_run.log

@@ -38,7 +38,7 @@ Output is printed to stdout and written to `output.json`.
 ## Pipeline
 
 ```
-fetch → filter → dedup → summarize → score → group → aggregate
+fetch → filter → dedup → summarize → score → read → group → aggregate
                    ↓
           (no new articles) → end
 ```
@@ -52,6 +52,7 @@ fetch → filter → dedup → summarize → score → group → aggregate
 | dedup | nodes/dedup.py | Drops articles already analyzed and repeated headlines |
 | summarize | nodes/summarizer.py | LLM summary, only for long articles |
 | score | nodes/scorer.py | LLM sentiment (effect on crude price) + reason per article |
+| read | nodes/reader.py | Text to read in the report: summary of the original article |
 | group | nodes/grouper.py | Joins articles about the same event, across runs and languages |
 | aggregate | nodes/aggregator.py | Weighted average → final signal |
 
@@ -60,6 +61,31 @@ fetch → filter → dedup → summarize → score → group → aggregate
 Edit `config.py` to change model, threshold, or feed limits.
 Edit `wordlist.py` to add/remove terms per category.
 Edit `feeds.py` to add/remove RSS sources.
+
+## Reading the news
+
+The report lists the articles first and the signal at the end, where the terminal stops.
+Articles that affect crude come first, with a summary of 100 to 150 words written from the
+original page; a summary with a figure that is not in the article is replaced by the start of
+the article. The rest show how the article begins. Google News only gives the headline, so
+those have no summary.
+
+```bash
+uv run main.py --open 7           # open article 7 of the last run in the browser
+uv run main.py --last             # show the last report that had news again
+uv run main.py --last | less      # page by page
+```
+
+Pages are only read when the site's `robots.txt` allows it. This text does not change the
+sentiment, which is still decided from the headline and the feed text. Technical detail of the
+last run is in `last_run.log`.
+
+## How much news
+
+Each feed gives at most 5 articles unless `feeds.py` sets its own `limit`. On 2026-12-24, with
+8 random articles the 24 h score moved ±0.65 depending on which ones came up; with 40, ±0.28.
+The Google News searches are general on purpose: a search for tankers or refineries returns
+mostly attacks and fires, and the signal would lean bullish because of the search.
 
 ## Output signal
 

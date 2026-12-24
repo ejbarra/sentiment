@@ -57,7 +57,7 @@ def rolling_signal(articles: list[dict]) -> dict:
         newest = min(members, key=lambda a: a["age_hours"])
         others = f" +{len(members) - 1} more" if len(members) > 1 else ""
         label = _aggregate_to_signal(value).upper()
-        drivers.append(f"[{label}] {newest['title'][:80]} ({newest['source']}{others}, {age:.0f}h ago)")
+        drivers.append(f"[{label}] {newest['title']} ({newest['source']}{others}, {age:.0f}h ago)")
     return {"signal": _aggregate_to_signal(score), "score": score, "articles": len(articles),
             "events": len(groups), "ignored": ignored, "drivers": drivers}
 

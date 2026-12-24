@@ -17,8 +17,12 @@ SUMMARIZE_MIN_CHARS = 900
 # Similitud minima entre titulos (0-1) para tratarlos como la misma noticia.
 TITLE_SIMILARITY = 0.7
 
-MAX_ARTICLES_PER_FEED = 5
+MAX_ARTICLES_PER_FEED = 5  # salvo los feeds con su propio "limit" en feeds.py
 REQUEST_TIMEOUT = 15
+USER_AGENT = "OilSentimentBot/2.0"  # EIA responde 403 a un UA de navegador
+
+# Largo del texto que muestra el reporte cuando no se resume el articulo completo.
+READING_LEAD_CHARS = 700
 
 MAX_NEWS_AGE_HOURS = 24
 

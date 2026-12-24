@@ -11,6 +11,7 @@ dependencies = [
     "matplotlib>=3.11.2,<4",
     "numpy>=2.5.5",
     "requests>=2.34.2,<3",
+    "trafilatura>=2",
 ]
 
 [dependency-groups]

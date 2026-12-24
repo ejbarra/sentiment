@@ -13,8 +13,10 @@ from config import (
     FEED_RETRY_MAX_FAILURES,
     MAX_ARTICLES_PER_FEED,
     REQUEST_TIMEOUT,
+    USER_AGENT,
 )
-from feeds import RSS_FEEDS
+from feeds import BLOCKED_OUTLETS, RSS_FEEDS
+from nodes.filter import names_oil
 from state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,7 @@ def _parse_entry(entry: dict, source_name: str) -> dict:
         "channel":            "",
         "impact_level":       "",
         "impact_reason":      "",
+        "reading":            "",
         "idioma_detectado":   "",
         "feed_origen":        source_name,
     }
@@ -100,7 +103,7 @@ def _fetch_feed(feed: dict) -> list[dict]:
     try:
         resp = requests.get(
             feed["url"],
-            headers={"User-Agent": "OilSentimentBot/2.0"},  # EIA responde 403 a un UA de navegador
+            headers={"User-Agent": USER_AGENT},
             timeout=REQUEST_TIMEOUT,
         )
         resp.raise_for_status()
@@ -114,9 +117,13 @@ def _fetch_feed(feed: dict) -> list[dict]:
     articles = [a for a in articles if a["title"]]
     if not articles:
         logger.warning("feed=%s responde pero no trae articulos (URL cambiada?)", feed_name)
+    # Google News agrega " - Medio" al final del titular.
+    articles = [a for a in articles if not a["title"].rsplit(" - ", 1)[-1].startswith(BLOCKED_OUTLETS)]
+    if feed.get("only_oil"):
+        articles = [a for a in articles if names_oil(a["title"])]
     # Google News ordena por relevancia, no por fecha: sin esto el tope se llena de notas viejas.
     articles.sort(key=lambda a: a["published"], reverse=True)
-    articles = articles[:MAX_ARTICLES_PER_FEED]
+    articles = articles[:feed.get("limit", MAX_ARTICLES_PER_FEED)]
     logger.info("feed=%s articles=%d", feed_name, len(articles))
     return articles
 
