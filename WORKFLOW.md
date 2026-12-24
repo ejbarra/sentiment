@@ -1,6 +1,6 @@
 # Flujo de trabajo — Oil Sentiment Pipeline
 
-Documento del recorrido completo de ejecución: desde `python main.py` hasta que el análisis
+Documento del recorrido completo de ejecución: desde `uv run main.py` hasta que el análisis
 termina y se persisten los resultados.
 
 ## Vista general
@@ -12,7 +12,7 @@ sobre petróleo, las filtra por relevancia e idioma, las resume y clasifica con 
 definido en `state.py`).
 
 ```
-python main.py
+uv run main.py
       │
       ▼
 build_graph()  (graph.py)
@@ -33,7 +33,7 @@ print_report()  +  NewsCache.record_run()  +  output.json
 
 ```mermaid
 flowchart TD
-    Start(["python main.py"]) --> Build["build_graph()\ngraph.py"]
+    Start(["uv run main.py"]) --> Build["build_graph()\ngraph.py"]
     Build --> Invoke["graph.invoke({})"]
 
     Invoke --> Fetch["fetch\nnodes/fetcher.py\nfeeds RSS → raw_articles"]
@@ -194,7 +194,7 @@ sentimientos por corrida. Excluye corridas sin artículos nuevos (`analyzed_arti
 distorsionar la serie. No se ejecuta automáticamente desde `main.py`; se corre manualmente:
 
 ```bash
-python plot_history.py [--db ruta.db] [--output out.png] [--show]
+uv run plot_history.py [--db ruta.db] [--output out.png] [--show]
 ```
 
 ---

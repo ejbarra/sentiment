@@ -7,14 +7,16 @@ Multi-agent sentiment analyzer for crude oil news using LangGraph + Ollama.
 - LangGraph — orchestration
 - Ollama (qwen3.5:4b-q8_0) — sentiment scoring, and summaries of long articles
 - feedparser — RSS ingestion
+- uv — Python version, dependencies and environment
 
 ## Setup
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+uv sync
 ```
+
+This creates `.venv` with the Python version in `.python-version` and the exact package
+versions in `uv.lock`. There is no need to activate it: `uv run` uses it.
 
 Ollama must be running locally with the model pulled:
 
@@ -26,7 +28,8 @@ ollama serve
 ## Run
 
 ```bash
-python main.py
+uv run main.py
+uv run plot_history.py   # chart of past runs
 ```
 
 Output is printed to stdout and written to `output.json`.
@@ -72,12 +75,24 @@ Edit `feeds.py` to add/remove RSS sources.
 Change `OLLAMA_MODEL` in `config.py`, or for a single run:
 
 ```bash
-OIL_MODEL=qwen3.5:9b python main.py
+OIL_MODEL=qwen3.5:9b uv run main.py
 ```
 
 ## Tests
 
 ```bash
-pip install pytest
-python -m pytest
+uv run pytest
 ```
+
+## Managing versions
+
+Dependencies live in `pyproject.toml`; `uv.lock` pins the exact versions. Commit both.
+
+| Task | Command |
+|---|---|
+| Add / remove a package | `uv add NAME` / `uv remove NAME` |
+| Add a development tool | `uv add --dev NAME` |
+| Upgrade everything within the allowed ranges | `uv lock --upgrade && uv sync` |
+| Upgrade one package | `uv lock --upgrade-package NAME && uv sync` |
+| See outdated packages | `uv tree --outdated --depth 1` |
+| Raise the project version | `uv version --bump minor` |

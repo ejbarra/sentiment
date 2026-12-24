@@ -2,7 +2,7 @@ import os
 
 OLLAMA_BASE_URL = "http://localhost:11434"
 # Unico lugar donde se elige el modelo. Para probar otro sin editar:
-#   OIL_MODEL=qwen3.5:9b python main.py
+#   OIL_MODEL=qwen3.5:9b uv run main.py
 OLLAMA_MODEL = os.environ.get("OIL_MODEL", "qwen3.5:4b-q8_0")
 OLLAMA_TIMEOUT = 60
 OLLAMA_NUM_CTX = 4096
