@@ -84,6 +84,11 @@ class TestParseResponse:
             content = json.dumps({"reason": "x", "sentiment": label})
             assert parse_response(content) == (label, "x")
 
+    def test_no_channel_means_neutral(self):
+        content = {"reason": "LNG, not crude", "sentiment": "medium bearish"}
+        assert parse_response(json.dumps({**content, "channel": "none"}))[0] == "neutral"
+        assert parse_response(json.dumps({**content, "channel": "supply"}))[0] == "medium bearish"
+
     @pytest.mark.parametrize("content", [
         "", None, "bullish", "{", "[]", '{"reason": "x"}',
         '{"sentiment": "very bullish"}', '{"sentiment": null}',
