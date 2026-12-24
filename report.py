@@ -8,9 +8,11 @@ from collections import Counter
 from datetime import datetime
 
 from config import NO_EFFECT, OLLAMA_MODEL, ROLLING_MIN_EVENTS, ROLLING_WINDOW_HOURS
+from nodes.price_news import tells_price
 
 MAX_WIDTH = 100  # lineas mas largas cansan al leer
 INDENT = "     "
+SECTIONS = ("SUPPLY AND DEMAND NEWS", "WHAT THE PRICE DID", "NO EFFECT ON CRUDE, NOT COUNTED")
 STYLES = {"bold": "1", "dim": "2", "green": "32", "red": "31", "yellow": "33", "cyan": "36"}
 
 
@@ -53,10 +55,17 @@ def reading_text(article: dict) -> str:
     return "" if article.get("source", "").startswith("GNews") else article.get("llm_summary", "")
 
 
+def section(article: dict) -> int:
+    """Posicion en SECTIONS."""
+    if article.get("channel") == NO_EFFECT:
+        return 2
+    return int(tells_price(article["title"], article.get("channel", "")))
+
+
 def ordered(scored: list[dict]) -> list[dict]:
-    """Primero las que cuentan en la señal, y de ellas las que traen texto y las mas fuertes."""
+    """Por seccion; en cada una, primero las que traen texto y las mas fuertes."""
     newest = sorted(scored, key=lambda a: a.get("published", ""), reverse=True)
-    return sorted(newest, key=lambda a: (a.get("channel") == NO_EFFECT, not reading_text(a), -abs(a["sentiment_value"])))
+    return sorted(newest, key=lambda a: (section(a), not reading_text(a), -abs(a["sentiment_value"])))
 
 
 def _title_and_outlet(article: dict) -> tuple[str, str]:
@@ -97,27 +106,55 @@ def print_articles(scored: list[dict], now: str) -> None:
                       " Google News show only the headline. The model writes the summaries of the news that affects"
                       " crude and can make mistakes: check the original before relying on a detail.", "", ""))
     articles = list(enumerate(ordered(scored), 1))
-    counted = [(n, a) for n, a in articles if a.get("channel") != NO_EFFECT]
-    others = [(n, a) for n, a in articles if a.get("channel") == NO_EFFECT]
-    for heading, group in ((f"NEWS THAT AFFECTS CRUDE ({len(counted)})", counted),
-                           (f"NO EFFECT ON CRUDE, NOT COUNTED ({len(others)})", others)):
+    for i, heading in enumerate(SECTIONS):
+        group = [(n, a) for n, a in articles if section(a) == i]
         if group:
-            print(_heading(heading))
+            print(_heading(f"{heading} ({len(group)})"))
             for number, article in group:
                 print_article(number, article, now)
 
 
-def print_rolling(rolling: dict) -> None:
-    signal = paint(rolling["signal"].upper(), signal_color(rolling["signal"]), "bold")
-    print(f"\nSIGNAL, LAST {ROLLING_WINDOW_HOURS} H    : {signal}")
-    print(f"Score             : {rolling['score']:+.2f}  (-2 bearish / +2 bullish)")
-    few = "  <- few events, the signal is unstable" if rolling["events"] < ROLLING_MIN_EVENTS else ""
-    print(f"Events            : {rolling['events']}, from {rolling['articles']} articles{few}")
-    print(f"Left out          : {rolling['ignored']} articles with no effect on crude")
-    if rolling["drivers"]:
-        print("Main drivers:")
-        for driver in rolling["drivers"]:
+def print_drivers(heading: str, drivers: list[str]) -> None:
+    if drivers:
+        print(heading)
+        for driver in drivers:
             print(_wrap(driver, "  - ", "    "))
+
+
+def print_facts(facts: dict) -> None:
+    signal = paint(facts["signal"].upper(), signal_color(facts["signal"]), "bold")
+    print(f"\nSUPPLY AND DEMAND, LAST {ROLLING_WINDOW_HOURS} H : {signal}")
+    if facts["articles"]:
+        few = "  <- few events, the signal is unstable" if facts["events"] < ROLLING_MIN_EVENTS else ""
+        print(f"Score             : {facts['score']:+.2f}  (-2 bearish / +2 bullish)")
+        print(f"Events            : {facts['events']}, from {facts['articles']} articles{few}")
+    print_drivers("Main events:", facts["drivers"])
+
+
+def print_price(price: dict | None, headlines: dict) -> None:
+    print("\nPRICE, what already happened:")
+    if price:
+        print(f"  WTI ${price['wti']:.2f} on {price['date']}: {price['change_1d_pct']:+.1f}% in the last session,"
+              f" {price['change_5d_pct']:+.1f}% in five (measured on USO)")
+    else:
+        print("  not available (could not get market data)")
+    if headlines["articles"]:
+        signal = paint(headlines["signal"].upper(), signal_color(headlines["signal"]))
+        print(f"  Tone of the {headlines['articles']} price headlines: {signal} ({headlines['score']:+.2f})")
+        print_drivers("  How they explain it:", headlines["drivers"][:3])
+
+
+def print_signals(state: dict) -> None:
+    signals = state.get("signals")
+    if not signals:
+        print("\nThis run was saved by an older version, without separate signals.")
+        return
+    facts, price = signals["facts"], signals["price"]
+    print_facts(facts)
+    print_price(state.get("market_price"), price)
+    if facts["score"] * price["score"] < 0 and min(abs(facts["score"]), abs(price["score"])) > 0.5:
+        print("\n" + _wrap("Events and price point in opposite directions. The cause of the move may appear only in"
+                           " the price headlines: read both.", "", ""))
 
 
 def print_volatility(volatility: dict | None) -> None:
@@ -144,11 +181,10 @@ def print_run(state: dict) -> None:
         print(f"FAILED            : {failed}  (excluded from the signal; will be retried next run)")
     if not scored:
         reason = "the model failed on every article" if failed else "no new articles since the last run"
-        print(f"This run only     : NO DATA ({reason})")
+        print(f"No news to show   : {reason}")
         return
     feeds = Counter(a.get("source", "?") for a in scored).most_common()
     print(_wrap(", ".join(f"{feed} {count}" for feed, count in feeds), "Sources           : ", " " * 20))
-    print(f"This run only     : {state.get('aggregate_signal', '').upper()} ({state.get('aggregate_score', 0.0):+.2f})")
 
 
 def print_report(state: dict) -> None:
@@ -156,6 +192,6 @@ def print_report(state: dict) -> None:
     print_articles(state.get("scored_articles", []), state.get("run_timestamp", ""))
     print(_heading(f"OIL SENTIMENT REPORT ({OLLAMA_MODEL})"))
     print_run(state)
-    print_rolling(state["rolling"])
+    print_signals(state)
     print_volatility(state.get("market_volatility"))
     print(paint("─" * _width(), "bold"))

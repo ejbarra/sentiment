@@ -1,4 +1,8 @@
 import os
+from pathlib import Path
+
+# Lo que genera el programa: base de datos y ultima corrida. No va a Git.
+DATA_DIR = Path(__file__).parent / "data"
 
 OLLAMA_BASE_URL = "http://localhost:11434"
 # Unico lugar donde se elige el modelo. Para probar otro sin editar:

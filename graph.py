@@ -8,7 +8,6 @@ from nodes.summarizer import summarize_node
 from nodes.scorer import score_node
 from nodes.reader import read_node
 from nodes.grouper import group_node
-from nodes.aggregator import aggregate_node
 
 
 def _has_articles(state: PipelineState) -> str:
@@ -28,7 +27,6 @@ def build_graph() -> StateGraph:
     builder.add_node("score", score_node)
     builder.add_node("read", read_node)
     builder.add_node("group", group_node)
-    builder.add_node("aggregate", aggregate_node)
 
     builder.set_entry_point("fetch")
     builder.add_edge("fetch", "filter")
@@ -46,7 +44,6 @@ def build_graph() -> StateGraph:
     builder.add_edge("summarize", "score")
     builder.add_edge("score", "read")
     builder.add_edge("read", "group")
-    builder.add_edge("group", "aggregate")
-    builder.add_edge("aggregate", "__end__")
+    builder.add_edge("group", "__end__")
 
     return builder.compile()

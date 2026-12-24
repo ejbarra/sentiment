@@ -33,6 +33,7 @@ from nodes.dedup import _same_story, _title_words
 from nodes.fetcher import _published_iso
 from nodes.filter import _score_article
 from nodes.grouper import assign_events
+from nodes.price_news import tells_price
 from nodes.scorer import SYSTEM_PROMPT, score_article
 
 DATA = Path(__file__).parent / "backtest_data"
@@ -43,12 +44,6 @@ QUERIES = {
     "oil (OPEC OR Hormuz OR tanker OR refinery OR sanctions OR stockpiles)": 6,
 }
 # Titulares que cuentan lo que el precio ya hizo ("Oil rises 4%...").
-PRICE_REPORT = re.compile(
-    r"\b(oil|crude|brent|wti)\b.*\b(pric\w*|futures?|ris\w+|rose|fall\w*|fell|jump\w*|surg\w*|slid\w*|slip\w*|"
-    r"drop\w*|gain\w*|climb\w*|settl\w*|steady|edg\w+|ral\w+|soar\w*|plung\w*|tumbl\w*|tops?|hits?|above|below|"
-    r"higher|lower|dips?|eas\w+|extend\w*|barrel)\b", re.I)
-
-
 # --- Datos ---------------------------------------------------------------
 
 def load_prices(symbol: str, interval: str) -> list[tuple]:
@@ -150,6 +145,14 @@ def load_labels() -> dict[str, str]:
             for r in map(json.loads, path.read_text().splitlines())}
 
 
+def load_price_titles() -> set[str]:
+    """Titulares que cuentan el precio y no un hecho, con la misma regla del programa."""
+    if not labels_path().exists():
+        return set()
+    rows = map(json.loads, labels_path().read_text().splitlines())
+    return {r["title"] for r in rows if tells_price(r["title"], r.get("channel", ""))}
+
+
 def events_path() -> Path:
     return labels_path().with_name(labels_path().name.replace("labels_", "events_"))
 
@@ -242,7 +245,8 @@ def evaluate(pairs: list[tuple[float, float]]) -> str:
             f"direccion={100 * hits / n:.0f}% (azar {100 * chance:.0f} ±{margin:.0f})")
 
 
-def build_rows(days: list[date], headlines: dict, labels: dict, events: dict, prices: dict) -> list[dict]:
+def build_rows(days: list[date], headlines: dict, labels: dict, events: dict, prices: dict,
+               price_titles: set[str] = frozenset()) -> list[dict]:
     wti = prices["WTI"]
     etfs = {}
     for name in ("USO", "BNO"):
@@ -257,9 +261,10 @@ def build_rows(days: list[date], headlines: dict, labels: dict, events: dict, pr
         now = price_at(wti, when)
         row = {
             "day": day,
-            "all": daily_score(articles, labels, events.get(day, {})),
-            "events": daily_score([a for a in articles if not PRICE_REPORT.search(a["title"])],
-                                  labels, events.get(day, {})),
+            "facts": daily_score([a for a in articles if a["title"] not in price_titles],
+                                 labels, events.get(day, {})),
+            "price": daily_score([a for a in articles if a["title"] in price_titles],
+                                 labels, events.get(day, {})),
             "ANTES   WTI 24 h previas": pct(price_at(wti, when - timedelta(days=1)), now),
             "DESPUES WTI 4 h": pct(now, price_at(wti, when + timedelta(hours=4))),
             "DESPUES WTI 24 h": pct(now, price_at(wti, when + timedelta(days=1))),
@@ -273,7 +278,7 @@ def build_rows(days: list[date], headlines: dict, labels: dict, events: dict, pr
 
 
 def report(rows: list[dict]) -> None:
-    targets = [k for k in rows[0] if k not in ("day", "all", "events")]
+    targets = [k for k in rows[0] if k not in ("day", "facts", "price")]
 
     def table(title: str, predictor) -> None:
         print(f"\n{title}")
@@ -283,10 +288,10 @@ def report(rows: list[dict]) -> None:
             if len(pairs) >= 20:
                 print(f"  {target:33} {evaluate(pairs)}")
 
-    scored = [r for r in rows if r["all"] is not None]
+    scored = [r for r in rows if r["facts"] is not None]
     print(f"\nDias con señal: {len(scored)}, del {scored[0]['day']} al {scored[-1]['day']}")
-    table("SEÑAL DEL PROGRAMA (todos los titulares)", lambda r: r["all"])
-    table("SOLO HECHOS (sin titulares que relatan el precio)", lambda r: r["events"])
+    table("SEÑAL DE HECHOS (la principal del programa)", lambda r: r["facts"])
+    table("TITULARES QUE CUENTAN EL PRECIO", lambda r: r["price"])
     table("REFERENCIA: repetir el movimiento de las 24 h previas, sin noticias",
           lambda r: r["ANTES   WTI 24 h previas"])
 
@@ -294,7 +299,7 @@ def report(rows: list[dict]) -> None:
     for name, test in (("alcista (> +0.5)", lambda s: s > 0.5), ("neutral", lambda s: -0.5 <= s <= 0.5),
                        ("bajista (< -0.5)", lambda s: s < -0.5)):
         moves = [r["DESPUES USO a la apertura sig."] for r in scored
-                 if test(r["all"]) and r["DESPUES USO a la apertura sig."] is not None]
+                 if test(r["facts"]) and r["DESPUES USO a la apertura sig."] is not None]
         if len(moves) >= 5:
             error = st.stdev(moves) / len(moves) ** 0.5
             print(f"  {name:18} n={len(moves):3}  {st.mean(moves):+.2f}% (±{1.96 * error:.2f})")
@@ -323,7 +328,7 @@ def main() -> None:
         classify(headlines)
         group(headlines)
 
-    report(build_rows(days, headlines, load_labels(), load_events(), prices))
+    report(build_rows(days, headlines, load_labels(), load_events(), prices, load_price_titles()))
 
 
 if __name__ == "__main__":

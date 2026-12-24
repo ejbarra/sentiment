@@ -17,6 +17,7 @@ from config import (
 )
 from feeds import BLOCKED_OUTLETS, RSS_FEEDS
 from nodes.filter import names_oil
+from nodes.price_news import tells_price
 from state import PipelineState
 
 logger = logging.getLogger(__name__)
@@ -121,6 +122,8 @@ def _fetch_feed(feed: dict) -> list[dict]:
     articles = [a for a in articles if not a["title"].rsplit(" - ", 1)[-1].startswith(BLOCKED_OUTLETS)]
     if feed.get("only_oil"):
         articles = [a for a in articles if names_oil(a["title"])]
+    if feed.get("no_prices"):
+        articles = [a for a in articles if not tells_price(a["title"])]
     # Google News ordena por relevancia, no por fecha: sin esto el tope se llena de notas viejas.
     articles.sort(key=lambda a: a["published"], reverse=True)
     articles = articles[:feed.get("limit", MAX_ARTICLES_PER_FEED)]
@@ -140,9 +143,6 @@ def fetch_node(state: PipelineState) -> PipelineState:
     state["failed_count"]            = 0
     state["expired_count"]           = 0
     state["language_discarded_count"] = 0
-    state["aggregate_signal"]        = "no data"
-    state["aggregate_score"]         = 0.0
-    state["top_drivers"]             = []
     state["run_timestamp"]           = datetime.now(timezone.utc).isoformat()
 
     logger.info("fetch_node total_raw=%d feeds_active=%d", len(all_articles), len(RSS_FEEDS))

@@ -7,8 +7,9 @@ import pytest
 from config import ROLLING_HALF_LIFE_HOURS
 from main import print_report
 from news_cache import NewsCache
-from nodes.aggregator import aggregate_node, rolling_signal
+from nodes.aggregator import rolling_signal, split_signals
 from nodes.dedup import dedup_node
+from nodes.price_news import tells_price
 
 NOW = datetime.now(timezone.utc)
 IDS = count()
@@ -32,12 +33,11 @@ def store(cache, title, value, hours_ago=None, source="s"):
     cache.store(title, title, source, LABELS[value], value, published)
 
 
-def test_equal_ages_match_the_per_run_formula():
-    values = [2, -1, 0, -2, 1]
-    scored = [{"title": "x", "source": "s", "sentiment": LABELS[v], "sentiment_score": float(v),
-               "impact_level": {2: "high", 1: "medium", 0: "low"}[abs(v)]} for v in values]
-    per_run = aggregate_node({"scored_articles": scored})["aggregate_score"]
-    assert rolling_signal([article(v, age=5) for v in values])["score"] == pytest.approx(per_run)
+def test_stronger_news_weighs_more():
+    # pesos 1.5, 1, 0.5, 1.5, 1
+    result = rolling_signal([article(v, age=5) for v in (2, -1, 0, -2, 1)])
+    assert result["score"] == 0
+    assert rolling_signal([article(2), article(0)])["score"] == 1.5
 
 
 def test_older_news_weighs_half_after_one_half_life():
@@ -50,23 +50,29 @@ def test_no_articles_is_no_data():
 
 
 def test_news_without_effect_on_crude_does_not_dilute_the_signal():
-    result = rolling_signal([article(-2)] * 2 + [article(0, channel="none")] * 20)
-    assert (result["score"], result["articles"], result["ignored"]) == (-2.0, 2, 20)
-    assert rolling_signal([article(0, channel="none")])["signal"] == "no data"
+    signals = split_signals([article(-2)] * 2 + [article(0, channel="none")] * 20)
+    assert (signals["facts"]["score"], signals["facts"]["articles"], signals["ignored"]) == (-2.0, 2, 20)
+    assert split_signals([article(0, channel="none")])["facts"]["signal"] == "no data"
 
 
-def test_a_real_neutral_still_counts():
-    # "El petroleo se mantiene estable" si dice algo del precio.
-    assert rolling_signal([article(-2), article(0, channel="price report")])["score"] == -1.5
+def test_facts_and_price_are_separate():
+    signals = split_signals([article(2, title="Tanker hit off Oman"),
+                             article(-2, title="Oil falls as Trump rules out strike"),  # el modelo dijo "supply"
+                             article(-2, title="Cierre de la mezcla mexicana", channel="price report")])
+    assert (signals["facts"]["score"], signals["facts"]["articles"]) == (2, 1)
+    assert (signals["price"]["score"], signals["price"]["articles"]) == (-2, 2)
 
 
-def test_the_run_signal_also_leaves_them_out():
-    def scored(value, channel):
-        return {"title": "x", "source": "s", "sentiment": LABELS[value], "sentiment_score": float(value),
-                "impact_level": "high" if value else "low", "channel": channel}
-    state = {"scored_articles": [scored(-2, "supply")] + [scored(0, "none")] * 9}
-    assert aggregate_node(state)["aggregate_score"] == -2.0
-    assert len(state["scored_articles"]) == 10  # siguen en el reporte
+@pytest.mark.parametrize("title, expected", [
+    ("Brent slips below $90 - Reuters", True), ("WTI near $80", True),
+    ("Trump eases Iran tensions, sending oil prices down 3%", True),
+    ("El precio del petróleo baja un 1,22%", True), ("El Brent cae un 3%", True),
+    ("WTI Crude Stocks Rise 800,000 Barrels", False), ("U.S. crude oil exports surge to record", False),
+    ("Russian oil output edges down 0.7%", False), ("Oil tanker hit in Hormuz", False),
+    ("Houthis attack two Saudi refineries", False), ("OPEC+ to raise oil output in September", False),
+])
+def test_price_headlines(title, expected):
+    assert tells_price(title) is expected
 
 
 def test_channel_survives_the_cache(cache):
@@ -112,9 +118,17 @@ def test_same_headline_from_a_previous_run_is_not_counted_twice(cache, tmp_path)
     assert [a["url"] for a in result["filtered_articles"]] == ["b"]
 
 
-def test_report_shows_the_24h_signal_when_the_run_has_nothing_new(capsys):
-    print_report({"rolling": rolling_signal([article(-2)] * 3)})
+def test_report_shows_both_readings_when_the_run_has_nothing_new(capsys):
+    news = [article(2)] * 3 + [article(-2, title="Oil falls 3%")] * 3
+    price = {"wti": 80.93, "date": "2026-12-24", "change_1d_pct": -1.1, "change_5d_pct": -0.4}
+    print_report({"signals": split_signals(news), "market_price": price})
     out = capsys.readouterr().out
-    assert "This run only     : NO DATA" in out
-    assert "SIGNAL, LAST 24 H    : BEARISH" in out
-    assert "few events" in out
+    assert "no new articles since the last run" in out
+    assert "SUPPLY AND DEMAND, LAST 24 H : BULLISH" in out and "few events" in out
+    assert "WTI $80.93" in out and "3 price headlines: BEARISH" in out
+    assert "opposite directions" in out
+
+
+def test_report_from_an_older_version_does_not_crash(capsys):
+    print_report({"rolling": {"signal": "neutral"}})
+    assert "older version" in capsys.readouterr().out

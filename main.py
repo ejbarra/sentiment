@@ -10,21 +10,22 @@ from pathlib import Path
 
 import requests
 
-from config import OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_WINDOW_HOURS
+from config import DATA_DIR, OLLAMA_BASE_URL, OLLAMA_MODEL, ROLLING_WINDOW_HOURS
 from graph import build_graph
-from market import current_volatility
+from market import current_price, current_volatility
 from news_cache import NewsCache
-from nodes.aggregator import rolling_signal
+from nodes.aggregator import split_signals
 from report import ordered, print_report
 
-OUTPUT = Path("output.json")
-LOG = Path("last_run.log")
+OUTPUT = DATA_DIR / "output.json"
+LOG = DATA_DIR / "last_run.log"
 
 logger = logging.getLogger("main")
 
 
 def setup_logging() -> None:
     """El detalle va a LOG; en la terminal solo los avisos, para que se pueda leer el reporte."""
+    DATA_DIR.mkdir(exist_ok=True)
     screen = logging.StreamHandler(sys.stdout)
     screen.setLevel(logging.WARNING)
     detail = logging.FileHandler(LOG, mode="w", encoding="utf-8")
@@ -95,9 +96,10 @@ def main() -> None:
 
     final_state = run_pipeline()
     final_state["market_volatility"] = current_volatility()
+    final_state["market_price"] = current_price()
     cache = NewsCache()
     now = datetime.now(timezone.utc)
-    rolling = final_state["rolling"] = rolling_signal(cache.recent(now, ROLLING_WINDOW_HOURS))
+    signals = final_state["signals"] = split_signals(cache.recent(now, ROLLING_WINDOW_HOURS))
 
     print_report(final_state)
 
@@ -106,8 +108,6 @@ def main() -> None:
 
     cache.record_run(
         run_timestamp=final_state.get("run_timestamp", ""),
-        aggregate_signal=final_state.get("aggregate_signal", ""),
-        aggregate_score=final_state.get("aggregate_score", 0.0),
         raw_articles=len(final_state.get("raw_articles", [])),
         analyzed_articles=len(scored),
         discarded_count=final_state.get("discarded_count", 0),
@@ -115,13 +115,10 @@ def main() -> None:
         expired_count=final_state.get("expired_count", 0),
         language_discarded_count=final_state.get("language_discarded_count", 0),
         sentiment_breakdown=sentiment_breakdown,
-        top_drivers=final_state.get("top_drivers", []),
         model=OLLAMA_MODEL,
         failed_count=final_state.get("failed_count", 0),
-        signal_24h=rolling["signal"],
-        score_24h=rolling["score"],
-        articles_24h=rolling["articles"],
-        events_24h=rolling["events"],
+        facts=signals["facts"],
+        price=signals["price"],
     )
     cache.close()
     logger.info("run recorded in run_history")
