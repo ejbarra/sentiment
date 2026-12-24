@@ -29,7 +29,7 @@ from nodes.scorer import (
 from nodes.dedup import dedup_node
 from nodes.fetcher import _fetch_feed, _published_iso
 from nodes.filter import filter_node, _score_article, _is_within_age_limit, detect_language
-from nodes.aggregator import aggregate_node, _aggregate_to_signal
+from nodes.aggregator import _aggregate_to_signal
 
 
 # ---------------------------------------------------------------------------
@@ -395,66 +395,6 @@ class TestAggregator:
     def test_signal_mapping_bearish(self):
         assert _aggregate_to_signal(-1.8) == "bearish"
 
-    def test_aggregate_empty_articles(self):
-        state = {
-            "scored_articles": [],
-            "aggregate_signal": "",
-            "aggregate_score": 0.0,
-            "top_drivers": [],
-        }
-        result = aggregate_node(state)
-        assert result["aggregate_signal"] == "no data"
-        assert result["aggregate_score"] == 0.0
-
-    def test_aggregate_single_bullish(self):
-        state = {
-            "scored_articles": [
-                {
-                    "title": "OPEC cuts production",
-                    "source": "Reuters",
-                    "sentiment": "bullish",
-                    "sentiment_score": 2.0,
-                    "sentiment_value": 2,
-                    "impact_level": "high",
-                }
-            ],
-            "aggregate_signal": "",
-            "aggregate_score": 0.0,
-            "top_drivers": [],
-        }
-        result = aggregate_node(state)
-        assert result["aggregate_signal"] == "bullish"
-        assert result["aggregate_score"] == 2.0
-
-    def test_aggregate_mixed_articles(self):
-        state = {
-            "scored_articles": [
-                {
-                    "title": "Oil rally",
-                    "source": "Reuters",
-                    "sentiment": "bullish",
-                    "sentiment_score": 2.0,
-                    "sentiment_value": 2,
-                    "impact_level": "high",
-                },
-                {
-                    "title": "Demand drops",
-                    "source": "Bloomberg",
-                    "sentiment": "bearish",
-                    "sentiment_score": -2.0,
-                    "sentiment_value": -2,
-                    "impact_level": "high",
-                },
-            ],
-            "aggregate_signal": "",
-            "aggregate_score": 0.0,
-            "top_drivers": [],
-        }
-        result = aggregate_node(state)
-        assert result["aggregate_signal"] == "neutral"
-        assert abs(result["aggregate_score"]) < 0.1
-
-
 # ---------------------------------------------------------------------------
 # score_article: direct Ollama integration tests
 # ---------------------------------------------------------------------------
@@ -546,12 +486,13 @@ class TestRunHistory:
             cache = NewsCache(db)
             cache.close()
         cache = NewsCache(db)
-        cache.record_run("new", "bullish", 1.0, 1, 1, 0, 0, 0, 0, {}, [], "m", 2, "neutral", 0.1, 9, 7)
+        facts = {"signal": "neutral", "score": 0.1, "articles": 9, "events": 7, "drivers": []}
+        cache.record_run("new", 1, 1, 0, 0, 0, 0, {}, "m", 2, facts, {"score": -1.2, "articles": 5})
         cache.close()
         rows = sqlite3.connect(db).execute(
-            "SELECT run_timestamp, model, failed_count, signal_24h, articles_24h FROM run_history ORDER BY id"
+            "SELECT run_timestamp, model, failed_count, signal_24h, articles_24h, price_score_24h FROM run_history ORDER BY id"
         ).fetchall()
-        assert rows == [("old", None, None, None, None), ("new", "m", 2, "neutral", 9)]
+        assert rows == [("old", None, None, None, None, None), ("new", "m", 2, "neutral", 9, -1.2)]
 
 
 if __name__ == "__main__":

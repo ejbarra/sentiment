@@ -5,9 +5,11 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from config import DATA_DIR
+
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path(__file__).parent / "news_cache.db"
+DB_PATH = DATA_DIR / "news_cache.db"
 
 
 class NewsCache:
@@ -20,6 +22,7 @@ class NewsCache:
 
     def _connect(self) -> sqlite3.Connection:
         if self._conn is None:
+            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(self._db_path)
             self._conn.execute("PRAGMA journal_mode=WAL")
         return self._conn
@@ -60,6 +63,8 @@ class NewsCache:
             ("run_history", "score_24h", "REAL"),
             ("run_history", "articles_24h", "INTEGER"),
             ("run_history", "events_24h", "INTEGER"),
+            ("run_history", "price_score_24h", "REAL"),
+            ("run_history", "price_articles_24h", "INTEGER"),
             ("analyzed_news", "published", "TEXT"),
             ("analyzed_news", "event_id", "TEXT"),
             ("analyzed_news", "channel", "TEXT"),
@@ -143,8 +148,6 @@ class NewsCache:
     def record_run(
         self,
         run_timestamp: str,
-        aggregate_signal: str,
-        aggregate_score: float,
         raw_articles: int,
         analyzed_articles: int,
         discarded_count: int,
@@ -152,26 +155,30 @@ class NewsCache:
         expired_count: int,
         language_discarded_count: int,
         sentiment_breakdown: dict,
-        top_drivers: list,
         model: str,
         failed_count: int,
-        signal_24h: str,
-        score_24h: float,
-        articles_24h: int,
-        events_24h: int,
+        facts: dict,
+        price: dict,
     ) -> None:
+        """Guarda la corrida. facts y price son las dos señales de split_signals.
+
+        signal_24h y las otras *_24h son la señal de hechos. En las filas donde price_score_24h es
+        NULL mezclaban hechos y precio. Las columnas aggregate_* ya no se usan, pero no admiten
+        NULL: repiten la señal de hechos.
+        """
         conn = self._connect()
         conn.execute(
             """INSERT INTO run_history
                (run_timestamp, aggregate_signal, aggregate_score, raw_articles,
                 analyzed_articles, discarded_count, duplicate_count, expired_count,
                 language_discarded_count, sentiment_breakdown, top_drivers,
-                model, failed_count, signal_24h, score_24h, articles_24h, events_24h)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                model, failed_count, signal_24h, score_24h, articles_24h, events_24h,
+                price_score_24h, price_articles_24h)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 run_timestamp,
-                aggregate_signal,
-                aggregate_score,
+                facts["signal"],
+                facts["score"],
                 raw_articles,
                 analyzed_articles,
                 discarded_count,
@@ -179,17 +186,19 @@ class NewsCache:
                 expired_count,
                 language_discarded_count,
                 json.dumps(sentiment_breakdown, ensure_ascii=False),
-                json.dumps(top_drivers, ensure_ascii=False),
+                json.dumps(facts["drivers"], ensure_ascii=False),
                 model,
                 failed_count,
-                signal_24h,
-                score_24h,
-                articles_24h,
-                events_24h,
+                facts["signal"],
+                facts["score"],
+                facts["articles"],
+                facts["events"],
+                price["score"],
+                price["articles"],
             ),
         )
         conn.commit()
-        logger.debug("run_history recorded timestamp=%s signal=%s", run_timestamp, aggregate_signal)
+        logger.debug("run_history recorded timestamp=%s signal=%s", run_timestamp, facts["signal"])
 
     def get(self, article_hash: str) -> dict | None:
         conn = self._connect()

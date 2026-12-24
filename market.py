@@ -60,6 +60,30 @@ def expected_range(ovx: dict[date, dict], uso: dict[date, dict], now: datetime) 
     }
 
 
+def price_change(wti: dict[date, dict], uso: dict[date, dict]) -> dict:
+    """Ultimo precio del WTI y cuanto se movio.
+
+    El cambio sale de USO: el futuro continuo de Yahoo salta cuando cambia de contrato.
+    """
+    last = max(wti)
+    closes = [uso[d]["close"] for d in sorted(uso)]
+    return {
+        "wti": round(wti[last]["close"], 2),
+        "date": last.isoformat(),
+        "change_1d_pct": round(100 * (closes[-1] / closes[-2] - 1), 1),
+        "change_5d_pct": round(100 * (closes[-1] / closes[-6] - 1), 1),
+    }
+
+
+def current_price() -> dict | None:
+    """Precio del WTI, o None si no hay datos."""
+    try:
+        return price_change(load_daily("CL=F"), load_daily("USO"))
+    except (requests.exceptions.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+        logger.warning("price_unavailable error=%s", exc)
+        return None
+
+
 def current_volatility() -> dict | None:
     """Volatilidad esperada, o None si no hay datos: nunca debe frenar el reporte."""
     try:

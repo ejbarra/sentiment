@@ -30,12 +30,15 @@ RSS_FEEDS = [
 
     # --- Google News (robusto, sin bloqueo) ---
     # Aqui esta casi todo lo que habla de crudo, por eso llevan un "limit" mayor. Son temas
-    # generales a proposito: buscar "tanker" o "refinery" trae sobre todo ataques e incendios,
-    # y la señal saldria alcista solo por la busqueda.
-    {"name": "GNews WTI Brent",       "limit": 25, "url": "https://news.google.com/rss/search?q=WTI+OR+Brent+crude+oil+when:1d&hl=en-US&gl=US&ceid=US:en"},
-    {"name": "GNews OPEC",            "limit": 10, "url": "https://news.google.com/rss/search?q=OPEC+oil+output+when:1d&hl=en-US&gl=US&ceid=US:en"},
-    {"name": "GNews Demand",          "limit": 10, "url": "https://news.google.com/rss/search?q=oil+demand+China+OR+IEA+OR+forecast+when:1d&hl=en-US&gl=US&ceid=US:en"},
-    {"name": "GNews Inventories",     "limit": 10, "url": "https://news.google.com/rss/search?q=crude+inventories+OR+stockpiles+EIA+API+when:1d&hl=en-US&gl=US&ceid=US:en"},
+    # generales a proposito: buscar "Hormuz" o "refinery" trae sobre todo ataques e incendios,
+    # y la señal saldria alcista solo por la busqueda. "no_prices" descarta los titulares que
+    # cuentan el precio: hay muchos mas que hechos y ocuparian todo el "limit".
+    {"name": "GNews Supply",          "limit": 20, "no_prices": True, "url": "https://news.google.com/rss/search?q=oil+production+OR+exports+OR+shipments+when:1d&hl=en-US&gl=US&ceid=US:en"},
+    {"name": "GNews Sanctions",       "limit": 20, "no_prices": True, "url": "https://news.google.com/rss/search?q=oil+sanctions+Russia+OR+Iran+OR+Venezuela+when:1d&hl=en-US&gl=US&ceid=US:en"},
+    {"name": "GNews OPEC",            "limit": 10, "no_prices": True, "url": "https://news.google.com/rss/search?q=OPEC+oil+output+when:1d&hl=en-US&gl=US&ceid=US:en"},
+    {"name": "GNews Demand",          "limit": 10, "no_prices": True, "url": "https://news.google.com/rss/search?q=oil+demand+China+OR+IEA+OR+forecast+when:1d&hl=en-US&gl=US&ceid=US:en"},
+    {"name": "GNews Inventories",     "limit": 10, "no_prices": True, "url": "https://news.google.com/rss/search?q=crude+inventories+OR+stockpiles+EIA+API+when:1d&hl=en-US&gl=US&ceid=US:en"},
+    {"name": "GNews WTI Brent",       "limit": 15, "url": "https://news.google.com/rss/search?q=WTI+OR+Brent+crude+oil+when:1d&hl=en-US&gl=US&ceid=US:en"},
     {"name": "GNews Petroleo ES",     "limit": 15, "url": "https://news.google.com/rss/search?q=precio+petroleo+crudo+when:1d&hl=es-419&gl=US&ceid=US:es-419"},
 
     # --- Español ---

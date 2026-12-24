@@ -21,12 +21,12 @@ build_graph()  (graph.py)
 run_pipeline()
       │
       ▼
- fetch ──▶ filter ──▶ dedup ──┬──▶ summarize ──▶ score ──▶ read ──▶ group ──▶ aggregate ──▶ END
+ fetch ──▶ filter ──▶ dedup ──┬──▶ summarize ──▶ score ──▶ read ──▶ group ──▶ END
                                │
                                └──▶ END   (si no quedan artículos nuevos)
       │
       ▼
-print_report()  +  NewsCache.record_run()  +  output.json
+split_signals()  +  print_report()  +  NewsCache.record_run()  +  data/output.json
 ```
 
 ### Diagrama del pipeline
@@ -47,8 +47,7 @@ flowchart TD
     Summarize --> Score["score\nnodes/scorer.py\nOllama: sentimiento + razón"]
     Score --> Read["read\nnodes/reader.py\ntexto para leer en el reporte"]
     Read --> Group["group\nnodes/grouper.py\nnoticias del mismo hecho"]
-    Group --> Aggregate["aggregate\nnodes/aggregator.py\nscore ponderado + señal"]
-    Aggregate --> End
+    Group --> End
 
     End --> Report["print_report()"]
     Report --> Cache["NewsCache.record_run()\n→ news_cache.db (run_history)"]
@@ -63,7 +62,7 @@ flowchart TD
 
 ## 1. Arranque (`main.py`)
 
-1. El detalle técnico (`logging`) va a `last_run.log`; en la terminal solo salen los avisos y en
+1. El detalle técnico (`logging`) va a `data/last_run.log`; en la terminal solo salen los avisos y en
    qué fase va. Con `--last` se vuelve a mostrar el último reporte y con `--open N` se abre el
    artículo N en el navegador; ninguna de las dos ejecuta el pipeline.
 2. `build_graph()` construye y compila el `StateGraph` de LangGraph.
@@ -93,7 +92,8 @@ flowchart TD
   - Normaliza la fecha a UTC (si el feed no la da, la busca en la URL), ordena de más nueva a más
     vieja y toma como máximo `MAX_ARTICLES_PER_FEED` (5) entradas por feed, o el `limit` propio
     del feed. Con `only_oil` toma solo los titulares que nombran petróleo o energía, y descarta
-    los medios de `BLOCKED_OUTLETS`, que republican noticias viejas con fecha de hoy.
+    los titulares de precio si lleva `no_prices`, y los
+    medios de `BLOCKED_OUTLETS`, que republican noticias viejas con fecha de hoy.
   - Normaliza cada entrada a un dict `Article` con campos vacíos/por defecto (score, sentimiento,
     idioma, etc. se completan en fases posteriores).
   - Si la petición falla, incrementa el contador de fallos del feed (`_record_feed_failure`).
@@ -128,7 +128,7 @@ Por cada artículo, se aplican tres filtros en orden (cualquiera que falle desca
 corrida o de las últimas 24 horas.
 
 **Nodo condicional** (`graph.py: _has_articles`): si `filtered_articles` queda vacío, el grafo
-salta directo a `END` sin pasar por `summarize/score/aggregate` (evita llamadas innecesarias al
+salta directo a `END` sin pasar por `summarize/score/read/group` (evita llamadas innecesarias al
 LLM).
 
 ---
@@ -188,19 +188,17 @@ Prepara `reading`, el texto que se lee en el reporte. No influye en el sentimien
 
 ---
 
-## 6. Nodo `aggregate` (`nodes/aggregator.py`)
+## 6. Señales (`nodes/aggregator.py`)
 
-**Entrada:** `scored_articles`. **Salida:** `aggregate_signal`, `aggregate_score`, `top_drivers`.
+No es un nodo del grafo: `main.py` llama a `split_signals()` al terminar, con todas las noticias de
+las últimas 24 horas que devuelve `NewsCache.recent()`, sean de esta corrida o de otra.
 
-- Si no hay artículos puntuados: señal `no data`, score `0.0`, sin drivers.
-- En caso contrario, calcula un **promedio ponderado** del `sentiment_score` de cada artículo,
-  usando `IMPACT_WEIGHT` (`high=1.5, medium=1.0, low=0.5`) como peso, y recorta el resultado al
-  rango `[-2, 2]`.
-- Convierte el score a una señal categórica (`_aggregate_to_signal`):
-  - `> 1.5` → bullish · `> 0.5` → medium bullish · `< -1.5` → bearish · `< -0.5` → medium bearish
-    · resto → neutral.
-- Calcula **top drivers**: los hasta 5 artículos de `impact_level == "high"` con mayor
-  `|sentiment_score|`, formateados como `[SENTIMENT] título (fuente)`.
+- Descarta las noticias sin efecto en el crudo (`channel == "none"`) y las cuenta en `ignored`.
+- `tells_price()` (`nodes/price_news.py`) reparte el resto: `facts` (hechos de oferta y demanda) y
+  `price` (titulares que cuentan el precio).
+- `rolling_signal()` promedia cada grupo contando **cada hecho una vez**, con más peso cuanto más
+  fuerte es y la mitad cada `ROLLING_HALF_LIFE_HOURS` horas. La etiqueta sale del puntaje:
+  `> 1.5` bullish · `> 0.5` medium bullish · `< -0.5` medium bearish · `< -1.5` bearish · resto neutral.
 
 ---
 
@@ -210,11 +208,9 @@ Al volver de `graph.invoke()` con el `final_state` completo, `market.py` agrega
 `market_volatility`: el último cierre del índice OVX y el rango esperado de USO en la sesión
 siguiente. Si Yahoo Finance no responde queda en `None` y el reporte sigue.
 
-También agrega `rolling`, la **señal de 24 horas**: `NewsCache.recent()` lee de `analyzed_news` todo
-lo publicado en las últimas `ROLLING_WINDOW_HOURS` horas y `rolling_signal()` lo promedia contando
-**cada hecho una vez**, y reduce el peso a la mitad cada `ROLLING_HALF_LIFE_HOURS` horas.
-Es la señal principal del reporte y se guarda en `run_history` (`signal_24h`, `score_24h`,
-`articles_24h`, `events_24h`). Después:
+También agrega `market_price` (último precio del WTI y su cambio) y `signals`, las dos lecturas de la
+sección 6. La de hechos se guarda en `run_history` (`signal_24h`, `score_24h`, `articles_24h`,
+`events_24h`) y la de precio en `price_score_24h` y `price_articles_24h`. Después:
 
 1. `print_report()` imprime cada artículo con su texto completo, sin cortar, y al final conteos,
    señal, drivers y movimiento esperado.
@@ -228,11 +224,11 @@ Es la señal principal del reporte y se guarda en `run_history` (`signal_24h`, `
 
 ## 8. Análisis posterior (opcional, fuera del pipeline principal)
 
-`plot_history.py` es un script independiente que lee `news_cache.db` → tabla `run_history` y
-genera `sentiment_history.png`: un panel superior con la evolución del score agregado en el
-tiempo (área rellena divergente azul/rojo) y un panel inferior con barras apiladas de la mezcla de
-sentimientos por corrida. Excluye corridas sin artículos nuevos (`analyzed_articles == 0`) para no
-distorsionar la serie. No se ejecuta automáticamente desde `main.py`; se corre manualmente:
+`plot_history.py` es un script independiente que lee `data/news_cache.db` → tabla `run_history` y
+genera `sentiment_history.png`: un panel superior con la evolución de la señal de hechos de
+24 horas (área rellena divergente azul/rojo) y un panel inferior con barras apiladas de la mezcla de
+sentimientos por corrida. Excluye las corridas anteriores a la separación de hechos y
+precio (`price_score_24h` vacío), porque su señal mezclaba ambas cosas. No se ejecuta automáticamente desde `main.py`; se corre manualmente:
 
 ```bash
 uv run plot_history.py [--db ruta.db] [--output out.png] [--show]
@@ -244,9 +240,9 @@ uv run plot_history.py [--db ruta.db] [--output out.png] [--show]
 
 | Artefacto              | Cuándo se escribe        | Contenido                                   |
 |------------------------|---------------------------|----------------------------------------------|
-| `news_cache.db` (`analyzed_news`) | En `score` node, por artículo exitoso | Hash, título, fuente, sentimiento (dedup entre corridas) |
-| `news_cache.db` (`run_history`)   | Al final de `main.py`     | Snapshot agregado de cada corrida completa   |
-| `output.json`           | Al final de `main.py`     | Estado completo de la última corrida con noticias nuevas |
+| `data/news_cache.db` (`analyzed_news`) | En `score` node, por artículo exitoso | Hash, título, fuente, sentimiento (dedup entre corridas) |
+| `data/news_cache.db` (`run_history`)   | Al final de `main.py`     | Snapshot agregado de cada corrida completa   |
+| `data/output.json`           | Al final de `main.py`     | Estado completo de la última corrida con noticias nuevas |
 | `sentiment_history.png` | Manual (`plot_history.py`) | Gráfico histórico de tendencia de sentimiento |
 
 ## Dependencias externas en tiempo de ejecución
@@ -254,4 +250,4 @@ uv run plot_history.py [--db ruta.db] [--output out.png] [--show]
 - **Ollama** corriendo en `http://localhost:11434` con el modelo de `config.py` descargado
   (usado por `summarize`, `score`, `read` y `group`).
 - Acceso a internet para los feeds RSS de `feeds.py`.
-- SQLite local (`news_cache.db`, creado automáticamente si no existe).
+- SQLite local (`data/news_cache.db`, creado automáticamente si no existe).

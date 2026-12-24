@@ -2,7 +2,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backtest import PRICE_REPORT, build_rows, daily_score, evaluate, known_at, pct, price_at
+from backtest import build_rows, daily_score, evaluate, known_at, pct, price_at
+from nodes.price_news import tells_price
 
 NOON = datetime(2026, 9, 10, 12, tzinfo=timezone.utc)
 HOUR = timedelta(hours=1)
@@ -78,4 +79,4 @@ def test_always_bullish_signal_in_a_rising_market_is_only_chance():
     ("OPEC+ agrees surprise output cut", False),
 ])
 def test_price_report_split(title, is_report):
-    assert bool(PRICE_REPORT.search(title)) is is_report
+    assert bool(tells_price(title)) is is_report

@@ -31,7 +31,4 @@ class PipelineState(TypedDict):
     failed_count: int          # articulos que el LLM no pudo clasificar
     expired_count: int
     language_discarded_count: int
-    aggregate_signal: str      # una etiqueta de sentimiento, o "no data"
-    aggregate_score: float
-    top_drivers: list[str]
     run_timestamp: str

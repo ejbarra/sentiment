@@ -1,7 +1,7 @@
-"""Grafica la tabla run_history de news_cache.db.
+"""Grafica la señal de hechos de 24 horas de cada corrida (tabla run_history).
 
 Uso:
-    uv run plot_history.py                        # lee news_cache.db, guarda sentiment_history.png
+    uv run plot_history.py                        # lee data/news_cache.db, guarda sentiment_history.png
     uv run plot_history.py --db otra_ruta.db
     uv run plot_history.py --output out.png --show
 """
@@ -14,7 +14,9 @@ from pathlib import Path
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 
-DEFAULT_DB = Path(__file__).parent / "news_cache.db"
+from news_cache import DB_PATH
+
+DEFAULT_DB = DB_PATH
 
 # Paleta divergente del skill de dataviz: azul (bullish) <-> rojo (bearish).
 # Cada brazo es una rampa de un solo hue (mezclado hacia blanco, no hacia gris
@@ -59,46 +61,21 @@ LOW_CONTRAST_LABELS = {"medium bearish", "medium bullish"}
 def load_runs(db_path: Path) -> list[dict]:
     conn = sqlite3.connect(str(db_path))
     rows = conn.execute(
-        """SELECT run_timestamp, aggregate_signal, aggregate_score, raw_articles,
-                  analyzed_articles, discarded_count, duplicate_count, expired_count,
-                  language_discarded_count, sentiment_breakdown, top_drivers
-           FROM run_history ORDER BY run_timestamp"""
+        # Las corridas sin price_score_24h son de cuando la señal mezclaba hechos y precio.
+        """SELECT run_timestamp, score_24h, sentiment_breakdown
+           FROM run_history
+           WHERE price_score_24h IS NOT NULL AND signal_24h != 'no data'
+           ORDER BY run_timestamp"""
     ).fetchall()
     conn.close()
 
-    runs = []
-    for r in rows:
-        runs.append({
-            "timestamp": datetime.fromisoformat(r[0]),
-            "signal": r[1],
-            "score": r[2],
-            "raw_articles": r[3],
-            "analyzed_articles": r[4],
-            "discarded_count": r[5],
-            "duplicate_count": r[6],
-            "expired_count": r[7],
-            "language_discarded_count": r[8],
-            "sentiment_breakdown": json.loads(r[9]),
-            "top_drivers": json.loads(r[10]),
-        })
-    return runs
+    return [{"timestamp": datetime.fromisoformat(when), "score": score, "sentiment_breakdown": json.loads(mix)}
+            for when, score, mix in rows]
 
 
 def plot_history(runs: list[dict], output: Path, show: bool) -> None:
-    # Las corridas sin articulos nuevos guardan score=0.0 / signal=neutral por
-    # default (ver aggregate_node), pero no representan una lectura real del
-    # mercado -- se excluyen del grafico para no falsear la serie.
-    real_runs = [r for r in runs if r["analyzed_articles"] > 0]
-    skipped = len(runs) - len(real_runs)
-
-    if not real_runs:
-        print("No hay corridas con articulos analizados todavia -- nada que graficar.")
-        if skipped:
-            print(f"({skipped} corrida(s) sin articulos nuevos fueron excluidas)")
-        return
-
-    times = [r["timestamp"] for r in real_runs]
-    scores = [r["score"] for r in real_runs]
+    times = [r["timestamp"] for r in runs]
+    scores = [r["score"] for r in runs]
 
     fig, (ax_score, ax_mix) = plt.subplots(
         2, 1, figsize=(11, 7), sharex=True,
@@ -121,7 +98,7 @@ def plot_history(runs: list[dict], output: Path, show: bool) -> None:
                            color=RED, alpha=0.18, interpolate=True, zorder=2)
 
     ax_score.set_ylim(-2.2, 2.2)
-    ax_score.set_ylabel("Aggregate score", color=PRIMARY_INK)
+    ax_score.set_ylabel("Supply and demand, last 24 h", color=PRIMARY_INK)
     ax_score.set_title("Oil Sentiment — Run History", color=PRIMARY_INK,
                         fontsize=14, fontweight="bold", loc="left")
     ax_score.tick_params(colors=MUTED_INK)
@@ -139,9 +116,9 @@ def plot_history(runs: list[dict], output: Path, show: bool) -> None:
         bar_width = min(deltas_days) * 0.7
     else:
         bar_width = 0.1  # ~2.4h: ancho razonable para un unico punto
-    bottoms = [0] * len(real_runs)
+    bottoms = [0] * len(runs)
     for label in SENTIMENT_ORDER:
-        counts = [r["sentiment_breakdown"].get(label, 0) for r in real_runs]
+        counts = [r["sentiment_breakdown"].get(label, 0) for r in runs]
         ax_mix.bar(times, counts, bottom=bottoms, width=bar_width,
                    color=SENTIMENT_COLORS[label], label=label,
                    edgecolor=SURFACE, linewidth=1.5, zorder=2)
@@ -168,9 +145,7 @@ def plot_history(runs: list[dict], output: Path, show: bool) -> None:
     ax_mix.xaxis.set_major_formatter(mdates.DateFormatter("%m-%d %H:%M"))
     fig.autofmt_xdate(rotation=30)
 
-    footnote = f"{len(real_runs)} run(s) plotted"
-    if skipped:
-        footnote += f" · {skipped} run(s) with no new articles excluded"
+    footnote = f"{len(runs)} run(s) plotted"
     fig.text(0.01, 0.01, footnote, color=MUTED_INK, fontsize=8)
 
     fig.tight_layout(rect=(0, 0.03, 1, 1))
@@ -195,7 +170,7 @@ def main() -> None:
 
     runs = load_runs(args.db)
     if not runs:
-        print("La tabla run_history esta vacia -- corre main.py primero.")
+        print("Todavia no hay corridas con la señal de hechos: ejecuta main.py primero.")
         return
 
     plot_history(runs, args.output, args.show)

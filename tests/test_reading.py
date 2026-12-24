@@ -122,5 +122,9 @@ class TestFeedOptions:
     def test_only_oil(self, get):
         assert self._feed(get, ["Brent slips", "Fed holds rates"], only_oil=True) == ["Brent slips"]
 
+    def test_no_prices_leaves_room_for_facts(self, get):
+        titles = ["Oil falls 3%", "Brent near $90", "Tanker hit off Oman"]
+        assert self._feed(get, titles, no_prices=True, limit=1) == ["Tanker hit off Oman"]
+
     def test_outlets_that_republish_old_news_are_blocked(self, get):
         assert self._feed(get, ["Oil up - EnergyNow.com", "Oil up - Reuters"]) == ["Oil up - Reuters"]

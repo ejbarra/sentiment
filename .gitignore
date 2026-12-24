@@ -10,10 +10,9 @@ downloads/
 errores.txt
 *.ruff_cache
 .pytest_cache/
-data/raw/
 models/
 *.log/
 *.db-shm
 *.db-wal
 backtest_data/
-last_run.log
+data/

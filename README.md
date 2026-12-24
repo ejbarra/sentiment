@@ -33,12 +33,13 @@ uv run main.py
 uv run plot_history.py   # chart of past runs
 ```
 
-Output is printed to stdout and written to `output.json`.
+Output is printed to stdout and written to `data/output.json`. Everything the program generates
+is in `data/`, which Git ignores: copy that folder to keep or move your history.
 
 ## Pipeline
 
 ```
-fetch → filter → dedup → summarize → score → read → group → aggregate
+fetch → filter → dedup → summarize → score → read → group
                    ↓
           (no new articles) → end
 ```
@@ -54,7 +55,6 @@ fetch → filter → dedup → summarize → score → read → group → aggreg
 | score | nodes/scorer.py | LLM sentiment (effect on crude price) + reason per article |
 | read | nodes/reader.py | Text to read in the report: summary of the original article |
 | group | nodes/grouper.py | Joins articles about the same event, across runs and languages |
-| aggregate | nodes/aggregator.py | Weighted average → final signal |
 
 ## Configuration
 
@@ -78,14 +78,15 @@ uv run main.py --last | less      # page by page
 
 Pages are only read when the site's `robots.txt` allows it. This text does not change the
 sentiment, which is still decided from the headline and the feed text. Technical detail of the
-last run is in `last_run.log`.
+last run is in `data/last_run.log`.
 
 ## How much news
 
 Each feed gives at most 5 articles unless `feeds.py` sets its own `limit`. On 2026-12-24, with
 8 random articles the 24 h score moved ±0.65 depending on which ones came up; with 40, ±0.28.
-The Google News searches are general on purpose: a search for tankers or refineries returns
-mostly attacks and fires, and the signal would lean bullish because of the search.
+The Google News searches are general on purpose: a search for Hormuz or refineries returns
+mostly attacks and fires, and the signal would lean bullish because of the search. Most headlines
+only tell what the price did, so some searches skip them (`no_prices`) to leave room for events.
 
 ## Output signal
 
@@ -98,18 +99,31 @@ mostly attacks and fires, and the signal would lean bullish because of the searc
 | < -1.5 | BEARISH |
 | no articles scored | NO DATA |
 
+### Events and price are separate
+
+"Oil falls 3%" describes something that already happened: adding it to the events would make the
+signal repeat the price. The report gives two readings of the last 24 h:
+
+- **Supply and demand**: what is happening (attacks, sanctions, output, inventories). This is the
+  main signal, and the one saved for `plot_history.py`.
+- **Price**: the last WTI price, how much it moved, and the headlines that tell it.
+
+A headline that mentions a price move goes to the price part even if it gives a cause, as in "Oil
+falls as Trump rules out strike". When an event is only told that way it is missing from the
+first reading, so read both. The rule (`nodes/price_news.py`) sorted 106 of 107 hand-labeled
+headlines correctly. Neither reading anticipated the price in the backtest.
+
 ### 24-hour signal
 
-The main signal uses every article published in the last 24 h, whichever run analyzed it, so
+Both readings use every article published in the last 24 h, whichever run analyzed it, so
 one new article does not decide the result and a run with nothing new still shows a signal.
 Each event counts once, however many outlets report it, and loses half its weight every 12 h
 after its newest article. These values, and the number of events below which the report warns
-that the signal is unstable, are in `config.py`. The signal of the
-current run alone, where every article counts, is shown as `This run only`.
+that the signal is unstable, are in `config.py`.
 
 Articles with no effect on crude (gas, gold, company news...) are listed in the report but do
 not count: as "neutral" they would pull the signal toward zero depending on how many there were
-that day. A real neutral, such as "oil holds steady", does count.
+that day. A real neutral, such as "exports continue despite the attack", does count.
 
 `bge-m3` proposes similar headlines and the main model decides whether they are the same
 event. On 112 hand-labeled pairs from July 2026 it joined 28 of 40 correctly and 2 wrongly, so
