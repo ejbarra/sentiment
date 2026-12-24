@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backtest import PRICE_REPORT, build_rows, daily_score, evaluate, pct, price_at
+from backtest import PRICE_REPORT, build_rows, daily_score, evaluate, known_at, pct, price_at
 
 NOON = datetime(2026, 9, 10, 12, tzinfo=timezone.utc)
 HOUR = timedelta(hours=1)
@@ -14,6 +14,19 @@ def test_price_at_never_uses_an_unfinished_bar():
     assert price_at(bars, NOON) == 100.0
     assert price_at(bars, NOON + HOUR / 2) == 100.0
     assert price_at(bars, NOON + HOUR) == 200.0
+
+
+@pytest.mark.parametrize("published,known", [
+    # Medianoche de California = solo se sabe el dia: cuenta desde que ese dia termina.
+    ((2026, 1, 7, 8, 0, 0), datetime(2026, 1, 8, 8, tzinfo=timezone.utc)),
+    ((2026, 7, 7, 7, 0, 0), datetime(2026, 7, 8, 7, tzinfo=timezone.utc)),
+    ((2026, 3, 8, 8, 0, 0), datetime(2026, 3, 9, 7, tzinfo=timezone.utc)),  # cambio de horario
+    # Hora real: se respeta.
+    ((2026, 7, 7, 8, 0, 0), datetime(2026, 7, 7, 8, tzinfo=timezone.utc)),
+    ((2026, 12, 24, 16, 40, 5), datetime(2026, 12, 24, 16, 40, 5, tzinfo=timezone.utc)),
+])
+def test_headline_without_time_is_known_only_after_its_day(published, known):
+    assert known_at({"published_parsed": (*published, 0, 0, 0)}) == known
 
 
 def test_price_at_ignores_stale_prices():

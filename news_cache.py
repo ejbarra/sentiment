@@ -53,10 +53,17 @@ class NewsCache:
             )
         """)
         # Columnas agregadas despues; las filas viejas quedan en NULL.
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(run_history)")}
-        for name, sql_type in (("model", "TEXT"), ("failed_count", "INTEGER")):
+        for table, name, sql_type in (
+            ("run_history", "model", "TEXT"),
+            ("run_history", "failed_count", "INTEGER"),
+            ("run_history", "signal_24h", "TEXT"),
+            ("run_history", "score_24h", "REAL"),
+            ("run_history", "articles_24h", "INTEGER"),
+            ("analyzed_news", "published", "TEXT"),
+        ):
+            columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             if name not in columns:
-                conn.execute(f"ALTER TABLE run_history ADD COLUMN {name} {sql_type}")
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
         conn.commit()
 
     @staticmethod
@@ -78,12 +85,13 @@ class NewsCache:
         source: str,
         sentiment: str,
         sentiment_value: int,
+        published: str = "",
     ) -> None:
         conn = self._connect()
         conn.execute(
             """INSERT OR REPLACE INTO analyzed_news
-               (article_hash, title, source, timestamp, sentiment, sentiment_value)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+               (article_hash, title, source, timestamp, sentiment, sentiment_value, published)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (
                 article_hash,
                 title,
@@ -91,10 +99,31 @@ class NewsCache:
                 datetime.now(timezone.utc).isoformat(),
                 sentiment,
                 sentiment_value,
+                published,
             ),
         )
         conn.commit()
         logger.debug("cache stored hash=%s sentiment=%s", article_hash[:12], sentiment)
+
+    def recent(self, now: datetime, hours: float) -> list[dict]:
+        """Noticias publicadas en las ultimas `hours` horas, con su antiguedad.
+
+        Si no se conoce la fecha de publicacion se usa la de analisis.
+        """
+        rows = self._connect().execute(
+            "SELECT title, source, sentiment, sentiment_value, COALESCE(NULLIF(published, ''), timestamp) "
+            "FROM analyzed_news"
+        )
+        articles = []
+        for title, source, sentiment, value, when in rows:
+            moment = datetime.fromisoformat(when)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            age = max((now - moment).total_seconds() / 3600, 0.0)
+            if age <= hours:
+                articles.append({"title": title, "source": source or "", "sentiment": sentiment,
+                                 "sentiment_value": value, "age_hours": age})
+        return articles
 
     def record_run(
         self,
@@ -111,6 +140,9 @@ class NewsCache:
         top_drivers: list,
         model: str,
         failed_count: int,
+        signal_24h: str,
+        score_24h: float,
+        articles_24h: int,
     ) -> None:
         conn = self._connect()
         conn.execute(
@@ -118,8 +150,8 @@ class NewsCache:
                (run_timestamp, aggregate_signal, aggregate_score, raw_articles,
                 analyzed_articles, discarded_count, duplicate_count, expired_count,
                 language_discarded_count, sentiment_breakdown, top_drivers,
-                model, failed_count)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                model, failed_count, signal_24h, score_24h, articles_24h)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 run_timestamp,
                 aggregate_signal,
@@ -134,6 +166,9 @@ class NewsCache:
                 json.dumps(top_drivers, ensure_ascii=False),
                 model,
                 failed_count,
+                signal_24h,
+                score_24h,
+                articles_24h,
             ),
         )
         conn.commit()

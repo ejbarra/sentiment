@@ -6,6 +6,7 @@ import requests
 
 from main import print_report
 from market import current_volatility, expected_range
+from nodes.aggregator import rolling_signal
 
 # 100 dias: OVX alterna entre 30 (al dia siguiente, rango 1 %) y 90 (rango 5 %).
 DAYS = [date(2026, 1, 1) + timedelta(days=i) for i in range(100)]
@@ -37,12 +38,12 @@ def test_too_little_history():
 @patch("market.requests.get", side_effect=requests.exceptions.ConnectionError())
 def test_market_data_failure_does_not_break_the_report(mock_get, capsys):
     assert current_volatility() is None
-    print_report({"market_volatility": None})
+    print_report({"market_volatility": None, "rolling": rolling_signal([])})
     assert "not available" in capsys.readouterr().out
 
 
 def test_report_shows_volatility_even_without_news(capsys):
-    print_report({"market_volatility": expected_range(OVX, USO, AFTER)})
+    print_report({"market_volatility": expected_range(OVX, USO, AFTER), "rolling": rolling_signal([])})
     out = capsys.readouterr().out
     assert "NO DATA" in out
     assert "OVX 30.0" in out and "typically 1.0%" in out

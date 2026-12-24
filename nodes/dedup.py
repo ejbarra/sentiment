@@ -1,7 +1,8 @@
 import logging
 import re
+from datetime import datetime, timezone
 
-from config import TITLE_SIMILARITY
+from config import ROLLING_WINDOW_HOURS, TITLE_SIMILARITY
 from news_cache import NewsCache
 from state import PipelineState
 
@@ -25,7 +26,10 @@ def dedup_node(state: PipelineState) -> PipelineState:
     """
     cache = NewsCache()
     fresh: list[dict] = []
-    seen: list[set[str]] = []
+    # Los titulares recientes tambien cuentan: la misma nota en otro medio, horas despues,
+    # no debe sumar dos veces en la señal acumulada.
+    recent = cache.recent(datetime.now(timezone.utc), ROLLING_WINDOW_HOURS)
+    seen: list[set[str]] = [_title_words(a["title"], a["source"]) for a in recent]
 
     for article in state["filtered_articles"]:
         article["article_hash"] = NewsCache.compute_hash(article["title"], article.get("url", ""))

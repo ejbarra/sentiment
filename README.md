@@ -70,6 +70,14 @@ Edit `feeds.py` to add/remove RSS sources.
 | < -1.5 | BEARISH |
 | no articles scored | NO DATA |
 
+### 24-hour signal
+
+The main signal uses every article published in the last 24 h, whichever run analyzed it, so
+one new article does not decide the result and a run with nothing new still shows a signal.
+An article loses half its weight every 12 h. Both values, and the number of articles below
+which the report warns that the signal is unstable, are in `config.py`. The signal of the
+current run alone is shown as `This run only`.
+
 ## Expected move
 
 The report also shows the OVX index (the oil volatility the options market expects) and how
@@ -98,8 +106,8 @@ uv run backtest.py                # last 250 market days (first run takes ~35 mi
 uv run backtest.py --report-only  # re-analyze what is already classified
 ```
 
-Rebuilds the signal for each past day from Google News headlines published in the 24 h
-before 13:00 UTC, and compares it with WTI and with the USO/BNO funds before and after that
+Rebuilds the signal for each past day from the previous day's Google News headlines (the
+archive gives only the date, so same-day headlines could leak the future), and compares it with WTI and with the USO/BNO funds before and after that
 time. Results are cached in `backtest_data/` per model and prompt, so rerun it after changing
 either one to see whether the change helped.
 

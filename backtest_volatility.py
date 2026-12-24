@@ -9,18 +9,14 @@ Uso (despues de backtest.py, que clasifica los titulares):
 """
 import json
 import statistics as st
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
-import feedparser
 import numpy as np
-import requests
 
-from backtest import DATA, DECISION_HOUR_UTC, daily_score, load_labels, load_prices, pct, price_at
+from backtest import DATA, DECISION_HOUR_UTC, daily_score, google_news, known_at, load_labels, load_prices, pct, price_at
 from config import SENTIMENT_VALUE_MAP
 from market import load_daily
-from nodes.fetcher import _published_iso
 
 # Medios cuyo archivo en Google News es parejo todo el año. Reuters, Bloomberg y WSJ
 # quedan fuera: lo reciente llega al tope de 100 resultados y pareceria un salto.
@@ -43,8 +39,8 @@ FEATURES = {
 # --- Datos ---------------------------------------------------------------
 
 def fetch_volume(day: date) -> dict[str, int]:
-    """Titulares distintos publicados en las 24 h previas a la hora de decision."""
-    path = DATA / "volume" / f"{day}.json"
+    """Titulares distintos que se conocieron en las 24 h previas a la hora de decision."""
+    path = DATA / "volume_v2" / f"{day}.json"
     if path.exists():
         return json.loads(path.read_text())
     end = datetime(day.year, day.month, day.day, DECISION_HOUR_UTC, tzinfo=timezone.utc)
@@ -53,20 +49,9 @@ def fetch_volume(day: date) -> dict[str, int]:
     for group, queries in VOLUME_QUERIES.items():
         titles = set()
         for query in queries:
-            for attempt in range(4):
-                resp = requests.get(
-                    "https://news.google.com/rss/search",
-                    params={"q": f"{query} after:{start.date()} before:{day}",
-                            "hl": "en-US", "gl": "US", "ceid": "US:en"},
-                    headers={"User-Agent": "OilSentimentBot/2.0"}, timeout=20,
-                )
-                if resp.ok:
-                    break
-                time.sleep(5 * (attempt + 1))
-            resp.raise_for_status()
-            for entry in feedparser.parse(resp.content).entries:
-                published = _published_iso(entry)
-                if published and start < datetime.fromisoformat(published) <= end:
+            for entry in google_news(query, start.date(), day):
+                known = known_at(entry)
+                if known and start < known <= end:
                     titles.add(entry.get("title", "").lower())
         counts[group] = len(titles)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -201,11 +186,11 @@ def report(data: dict[str, np.ndarray]) -> None:
 
 
 def main() -> None:
-    days = sorted(date.fromisoformat(p.stem) for p in (DATA / "headlines").glob("*.json"))
+    days = sorted(date.fromisoformat(p.stem) for p in (DATA / "headlines_v2").glob("*.json"))
     if not days:
         raise SystemExit("Faltan los titulares clasificados: corre antes uv run backtest.py")
-    headlines = {d: json.loads((DATA / "headlines" / f"{d}.json").read_text()) for d in days}
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    headlines = {d: json.loads((DATA / "headlines_v2" / f"{d}.json").read_text()) for d in days}
+    with ThreadPoolExecutor(max_workers=2) as pool:
         volume = dict(zip(days, pool.map(fetch_volume, days)))
     uso, ovx = load_daily("USO"), load_daily("^OVX")
     days = [d for d in days if d in uso]
