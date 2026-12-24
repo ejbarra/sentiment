@@ -6,6 +6,7 @@ from nodes.filter import filter_node
 from nodes.dedup import dedup_node
 from nodes.summarizer import summarize_node
 from nodes.scorer import score_node
+from nodes.grouper import group_node
 from nodes.aggregator import aggregate_node
 
 
@@ -24,6 +25,7 @@ def build_graph() -> StateGraph:
     builder.add_node("dedup", dedup_node)
     builder.add_node("summarize", summarize_node)
     builder.add_node("score", score_node)
+    builder.add_node("group", group_node)
     builder.add_node("aggregate", aggregate_node)
 
     builder.set_entry_point("fetch")
@@ -40,7 +42,8 @@ def build_graph() -> StateGraph:
     )
 
     builder.add_edge("summarize", "score")
-    builder.add_edge("score", "aggregate")
+    builder.add_edge("score", "group")
+    builder.add_edge("group", "aggregate")
     builder.add_edge("aggregate", "__end__")
 
     return builder.compile()

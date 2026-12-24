@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from unittest.mock import patch
 
 import pytest
@@ -10,11 +11,13 @@ from nodes.aggregator import aggregate_node, rolling_signal
 from nodes.dedup import dedup_node
 
 NOW = datetime.now(timezone.utc)
+IDS = count()
 LABELS = {2: "bullish", 1: "medium bullish", 0: "neutral", -1: "medium bearish", -2: "bearish"}
 
 
-def article(value, age=0.0, title="x"):
-    return {"title": title, "source": "s", "sentiment": LABELS[value], "sentiment_value": value, "age_hours": age}
+def article(value, age=0.0, title="x", event=None):
+    return {"article_hash": str(next(IDS)), "event_id": event, "title": title, "source": "s",
+            "sentiment": LABELS[value], "sentiment_value": value, "age_hours": age}
 
 
 @pytest.fixture
@@ -89,4 +92,4 @@ def test_report_shows_the_24h_signal_when_the_run_has_nothing_new(capsys):
     out = capsys.readouterr().out
     assert "This run only     : NO DATA" in out
     assert "SIGNAL, LAST 24 H    : BEARISH" in out
-    assert "few articles" in out
+    assert "few events" in out

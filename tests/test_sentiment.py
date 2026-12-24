@@ -541,7 +541,7 @@ class TestRunHistory:
             cache = NewsCache(db)
             cache.close()
         cache = NewsCache(db)
-        cache.record_run("new", "bullish", 1.0, 1, 1, 0, 0, 0, 0, {}, [], "m", 2, "neutral", 0.1, 9)
+        cache.record_run("new", "bullish", 1.0, 1, 1, 0, 0, 0, 0, {}, [], "m", 2, "neutral", 0.1, 9, 7)
         cache.close()
         rows = sqlite3.connect(db).execute(
             "SELECT run_timestamp, model, failed_count, signal_24h, articles_24h FROM run_history ORDER BY id"

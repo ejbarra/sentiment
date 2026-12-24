@@ -59,7 +59,9 @@ class NewsCache:
             ("run_history", "signal_24h", "TEXT"),
             ("run_history", "score_24h", "REAL"),
             ("run_history", "articles_24h", "INTEGER"),
+            ("run_history", "events_24h", "INTEGER"),
             ("analyzed_news", "published", "TEXT"),
+            ("analyzed_news", "event_id", "TEXT"),
         ):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             if name not in columns:
@@ -111,19 +113,29 @@ class NewsCache:
         Si no se conoce la fecha de publicacion se usa la de analisis.
         """
         rows = self._connect().execute(
-            "SELECT title, source, sentiment, sentiment_value, COALESCE(NULLIF(published, ''), timestamp) "
+            "SELECT article_hash, event_id, title, source, sentiment, sentiment_value, "
+            "COALESCE(NULLIF(published, ''), timestamp) "
             "FROM analyzed_news"
         )
         articles = []
-        for title, source, sentiment, value, when in rows:
+        for article_hash, event_id, title, source, sentiment, value, when in rows:
             moment = datetime.fromisoformat(when)
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=timezone.utc)
             age = max((now - moment).total_seconds() / 3600, 0.0)
             if age <= hours:
-                articles.append({"title": title, "source": source or "", "sentiment": sentiment,
+                articles.append({"article_hash": article_hash, "event_id": event_id, "title": title, "source": source or "", "sentiment": sentiment,
                                  "sentiment_value": value, "age_hours": age})
         return articles
+
+    def set_events(self, events: dict[str, str]) -> None:
+        """Guarda a que hecho pertenece cada noticia: {article_hash: event_id}."""
+        conn = self._connect()
+        conn.executemany(
+            "UPDATE analyzed_news SET event_id = ? WHERE article_hash = ?",
+            [(event_id, article_hash) for article_hash, event_id in events.items()],
+        )
+        conn.commit()
 
     def record_run(
         self,
@@ -143,6 +155,7 @@ class NewsCache:
         signal_24h: str,
         score_24h: float,
         articles_24h: int,
+        events_24h: int,
     ) -> None:
         conn = self._connect()
         conn.execute(
@@ -150,8 +163,8 @@ class NewsCache:
                (run_timestamp, aggregate_signal, aggregate_score, raw_articles,
                 analyzed_articles, discarded_count, duplicate_count, expired_count,
                 language_discarded_count, sentiment_breakdown, top_drivers,
-                model, failed_count, signal_24h, score_24h, articles_24h)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                model, failed_count, signal_24h, score_24h, articles_24h, events_24h)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 run_timestamp,
                 aggregate_signal,
@@ -169,6 +182,7 @@ class NewsCache:
                 signal_24h,
                 score_24h,
                 articles_24h,
+                events_24h,
             ),
         )
         conn.commit()

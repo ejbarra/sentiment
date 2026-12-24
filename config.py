@@ -39,8 +39,12 @@ SUPPORTED_LANGUAGES = ("en", "es")
 # Señal acumulada: noticias que cuentan, y horas en que una noticia pierde la mitad de su peso.
 ROLLING_WINDOW_HOURS = 24
 ROLLING_HALF_LIFE_HOURS = 12
-# Con menos noticias la señal cambia mucho segun cuales toquen (unos 0.5 puntos con 5).
-ROLLING_MIN_ARTICLES = 8
+# Con menos hechos la señal cambia mucho segun cuales toquen (unos 0.5 puntos con 5).
+ROLLING_MIN_EVENTS = 8
+
+# Agrupar noticias del mismo hecho: EMBED_MODEL propone parecidas y OLLAMA_MODEL decide.
+EMBED_MODEL = "bge-m3"
+EVENT_CANDIDATE_SIMILARITY = 0.65
 
 FEED_RETRY_MAX_FAILURES = 3
 FEED_RETRY_COOLDOWN_HOURS = 6
